@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8">
+  <title>MobileShop POS - Setup & User Guide</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+
+    @page {
+      size: A4;
+      margin: 15mm 15mm 15mm 15mm;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #1e293b;
+      background: #ffffff;
+      line-height: 1.5;
+      font-size: 11pt;
+    }
+
+    .header {
+      border-bottom: 3px solid #2563eb;
+      padding-bottom: 15px;
+      margin-bottom: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+
+    .title-area h1 {
+      font-size: 24pt;
+      font-weight: 800;
+      color: #1e3a8a;
+      letter-spacing: -0.5px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .title-area p {
+      font-size: 11pt;
+      color: #64748b;
+      margin-top: 4px;
+      font-weight: 500;
+    }
+
+    .badge-pill {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1d4ed8;
+      font-size: 9pt;
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 9999px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    h2 {
+      font-size: 14pt;
+      color: #0f172a;
+      margin-top: 20px;
+      margin-bottom: 10px;
+      border-left: 4px solid #2563eb;
+      padding-left: 10px;
+      font-weight: 700;
+    }
+
+    h3 {
+      font-size: 11pt;
+      color: #1e293b;
+      margin-top: 12px;
+      margin-bottom: 6px;
+      font-weight: 600;
+    }
+
+    p, li {
+      font-size: 10pt;
+      color: #334155;
+      margin-bottom: 8px;
+    }
+
+    ul, ol {
+      margin-left: 20px;
+      margin-bottom: 12px;
+    }
+
+    li {
+      margin-bottom: 5px;
+    }
+
+    .step-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 12px;
+    }
+
+    .step-title {
+      font-weight: 700;
+      color: #1d4ed8;
+      font-size: 11pt;
+      margin-bottom: 4px;
+    }
+
+    .table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      margin-bottom: 16px;
+      font-size: 9.5pt;
+    }
+
+    .table th, .table td {
+      border: 1px solid #cbd5e1;
+      padding: 8px 10px;
+      text-align: left;
+    }
+
+    .table th {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 700;
+    }
+
+    .table tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+
+    .code-span {
+      font-family: Consolas, monospace;
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 9pt;
+      border: 1px solid #e2e8f0;
+    }
+
+    .callout {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      border-left: 4px solid #10b981;
+      border-radius: 6px;
+      padding: 10px 14px;
+      margin: 12px 0;
+      font-size: 9.5pt;
+      color: #065f46;
+    }
+
+    .callout-warning {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-left: 4px solid #f59e0b;
+      color: #92400e;
+    }
+
+    .footer {
+      border-top: 1px solid #e2e8f0;
+      margin-top: 30px;
+      padding-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      color: #94a3b8;
+      font-size: 8.5pt;
+    }
+
+    .page-break {
+      page-break-before: always;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- HEADER -->
+  <div class="header">
+    <div class="title-area">
+      <h1>📱 MobileShop POS</h1>
+      <p>Windows Desktop Application — Complete Setup & Operating Guide</p>
+    </div>
+    <div class="badge-pill">100% Offline First</div>
+  </div>
+
+  <!-- INTRODUCTION -->
+  <p>
+    यह सॉफ्टवेयर भारतीय मोबाइल रिटेल एवं रिपेयर शॉप्स के लिए विशेष रूप से डिज़ाइन किया गया है। 
+    यह <strong>100% ऑफलाइन</strong> काम करता है और इसमें इंटरनेट की आवश्यकता केवल तभी होती है जब आप किसी बिल को WhatsApp पर शेयर करना चाहें।
+  </p>
+
+  <!-- DEFAULT CREDENTIALS -->
+  <h2>🔑 लॉगिन क्रेडेंशियल्स (Login Details)</h2>
+  <table class="table">
+    <thead>
+      <tr>
+        <th>यूजर रोल (Role)</th>
+        <th>यूजरनेम (Username)</th>
+        <th>पासवर्ड (Password)</th>
+        <th>अधिकार एवं एक्सेस (Permissions)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Admin (दुकान मालिक)</strong></td>
+        <td><span class="code-span">admin</span></td>
+        <td><span class="code-span">admin123</span></td>
+        <td>पूरा कंट्रोल, खरीद भाव (Cost Price), शुद्ध प्रॉफिट (P&L), यूजर मैनेजमेंट, डेटाबेस बैकअप।</td>
+      </tr>
+      <tr>
+        <td><strong>Staff (दुकान कर्मचारी)</strong></td>
+        <td><span class="code-span">staff</span></td>
+        <td><span class="code-span">staff123</span></td>
+        <td>बिलिंग, रिपेयर जॉब शीट, स्टॉक व्यू। <strong>खरीद भाव और प्रॉफिट मार्जिन लॉक/छुपे रहेंगे।</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- HOW TO RUN ON CURRENT PC -->
+  <h2>🚀 इस कंप्यूटर पर ऐप कैसे चलाएं (How to Run Here)</h2>
+  
+  <div class="step-box">
+    <div class="step-title">विकल्प A: 1-क्लिक स्टार्ट (सबसे आसान)</div>
+    <p>
+      प्रोजेक्ट फोल्डर <span class="code-span">MobileShopPOS</span> में जाएं और 
+      <strong><span class="code-span">run-pos.bat</span></strong> फाइल पर डबल-क्लिक करें। ऐप अपने आप स्टार्ट हो जाएगी।
+    </p>
+  </div>
+
+  <div class="step-box">
+    <div class="step-title">विकल्प B: PowerShell / Terminal के ज़रिए</div>
+    <p>PowerShell या Command Prompt खोलें और नीचे दी गई कमांड्स चलाएं:</p>
+    <p><span class="code-span">cd C:\Users\HP\.gemini\antigravity\scratch\MobileShopPOS</span></p>
+    <p><span class="code-span">npm install</span> <em>(सिर्फ पहली बार जरूरी है)</em></p>
+    <p><span class="code-span">npm run dev</span></p>
+  </div>
+
+  <!-- HOW TO TRANSFER TO ANOTHER LAPTOP -->
+  <h2>💻 दूसरे लैपटॉप (Shop Laptop) पर ऐप कैसे ले जाएं</h2>
+  <p>
+    दूसरे लैपटॉप पर आपको कोई कोडिंग या Node.js डालने की आवश्यकता नहीं है। आप सीधे एक <strong>.exe इंस्टालर</strong> बना सकते हैं।
+  </p>
+
+  <div class="step-box">
+    <div class="step-title">स्टेप 1: अपने कंप्यूटर पर .exe सेटअप फाइल बनाएं</div>
+    <ol>
+      <li>फोल्डर में मौजूद <strong><span class="code-span">build-installer.bat</span></strong> पर डबल-क्लिक करें (या कमांड चलाएं <span class="code-span">npm run dist</span>)।</li>
+      <li>2 से 3 मिनट में प्रक्रिया पूरी होने पर <span class="code-span">MobileShopPOS\dist\</span> फोल्डर में एक फाइल बनेगी:<br>
+      👉 <strong><span class="code-span">MobileShop POS Setup 1.0.0.exe</span></strong></li>
+    </ol>
+  </div>
+
+  <div class="step-box">
+    <div class="step-title">स्टेप 2: पेनड्राइव में डालकर दूसरे लैपटॉप पर इंस्टॉल करें</div>
+    <ol>
+      <li>उस <strong>.exe</strong> फाइल को पेनड्राइव (USB Drive) में कॉपी करें।</li>
+      <li>दुकान के लैपटॉप में पेनड्राइव लगाकर उस .exe फाइल पर डबल-क्लिक करें।</li>
+      <li>यह किसी भी सामान्य सॉफ्टवेयर (जैसे Chrome या MS Office) की तरह इंस्टॉल हो जाएगा।</li>
+      <li>लैपटॉप की डेस्कटॉप स्क्रीन पर <strong>"MobileShop POS"</strong> का आइकॉन आ जाएगा, जिसपर क्लिक करके आप सीधे काम शुरू कर सकते हैं।</li>
+    </ol>
+  </div>
+
+  <!-- PAGE BREAK -->
+  <div class="page-break"></div>
+
+  <!-- DATA BACKUP & RESTORE -->
+  <h2>💾 डेटा बैकअप एवं दूसरे लैपटॉप में डेटा ट्रांसफर</h2>
+  <div class="callout">
+    <strong>💡 महत्वपूर्ण:</strong> आपका सारा डेटा आपके कंप्यूटर में एक सुरक्षित स्थानीय SQLite फाइल (<span class="code-span">mobileshop.db</span>) में रहता है।
+  </div>
+
+  <div class="step-box">
+    <div class="step-title">पुराने लैपटॉप का डेटा नए लैपटॉप में कैसे लाएं:</div>
+    <ol>
+      <li>ऐप के <strong>Settings ➔ Offline & Backup</strong> टैब में जाएं।</li>
+      <li><strong>"Backup Database Now"</strong> पर क्लिक करें। आपको एक टाइमस्टैम्प्ड फाइल मिलेगी (जैसे: <span class="code-span">mobileshop_2026-11-28.db</span>)।</li>
+      <li>इस फाइल को पेनड्राइव से नए लैपटॉप में ले जाएं।</li>
+      <li>नए लैपटॉप वाले ऐप में Settings से रिस्टोर कर लें या <span class="code-span">%APPDATA%\mobileshop-pos\</span> फोल्डर में रख दें। सारा स्टॉक, बिल और खाता नए लैपटॉप पर तुरंत आ जाएगा।</li>
+    </ol>
+  </div>
+
+  <div class="step-box">
+    <div class="step-title">ऑटोमैटिक डेली बैकअप (Google Drive / Pen Drive):</div>
+    <p>
+      Settings में जाकर अपना <strong>Google Drive या OneDrive का सिंक फोल्डर</strong> चुन लें। हर दिन ऐप चालू होते ही बिना किसी रुकावट के आज की तारीख का बैकअप स्वतः सेव हो जाएगा।
+    </p>
+  </div>
+
+  <!-- KEYBOARD SHORTCUTS -->
+  <h2>⌨️ कीबोर्ड शॉर्टकट्स (POS Billing Keyboard-First)</h2>
+  <table class="table">
+    <thead>
+      <tr>
+        <th>शॉर्टकट की (Key)</th>
+        <th>कार्य (Action)</th>
+        <th>विवरण</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>F2</strong></td>
+        <td>नया बिल (New Bill)</td>
+        <td>कार्ट खाली करके अगले ग्राहक के लिए नया बिल तैयार करता है।</td>
+      </tr>
+      <tr>
+        <td><strong>F3</strong></td>
+        <td>क्विक सेव (Quick Save)</td>
+        <td>प्रिंट डायलॉग खोले बिना बिल को सीधे डेटाबेस में सेव करता है।</td>
+      </tr>
+      <tr>
+        <td><strong>F4</strong></td>
+        <td>सेव एवं प्रिंट (Save & Print)</td>
+        <td>बिल सेव करके तुरंत 80mm थर्मल / A4 प्रिंट और WhatsApp शेयर विंडो खोलता है।</td>
+      </tr>
+      <tr>
+        <td><strong>F7 या /</strong></td>
+        <td>सर्च बार फोकस (Focus Search)</td>
+        <td>बिना माउस छुए सीधे IMEI बारकोड स्कैनर या प्रोडक्ट सर्च बार पर ले जाता है।</td>
+      </tr>
+      <tr>
+        <td><strong>F5</strong></td>
+        <td>रिपेयर जॉब्स (Repairs)</td>
+        <td>रिपेयर एवं सर्विस मॉड्यूल पर तुरंत ले जाता है।</td>
+      </tr>
+      <tr>
+        <td><strong>F6</strong></td>
+        <td>स्टॉक मैनेजमेंट (Stock)</td>
+        <td>हैंडसेट व एक्सेसरी इन्वेंटरी स्क्रीन पर स्विच करता है।</td>
+      </tr>
+      <tr>
+        <td><strong>Esc</strong></td>
+        <td>मोडल क्लोज़ / कैंसिल</td>
+        <td>खुले हुए पॉपअप डायलॉग या प्रिंट विंडो को बंद करता है।</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- GST & INVOICE PRINTING -->
+  <h2>🧾 जीएसटी बिलिंग एवं WhatsApp शेयरिंग</h2>
+  <ul>
+    <li><strong>स्मार्ट IMEI सर्च:</strong> पूरे 15-अंक का बारकोड स्कैन करें या सिर्फ आखिरी 4-5 अंक (जैसे 9061) टाइप करें, उपलब्ध फोन तुरंत सामने आ जाएगा।</li>
+    <li><strong>B2C vs B2B:</strong> ग्राहक का GSTIN डालते ही राज्य का कोड अपने आप डिटेक्ट होकर Intra-state (CGST 9% + SGST 9%) या Inter-state (IGST 18%) टैक्स लागू हो जाता है।</li>
+    <li><strong>वारंटी के लिए IMEI प्रिंटिंग:</strong> बिल पर दोनों IMEI नंबर स्पष्ट रूप से प्रिंट होते हैं ताकि सर्विस सेंटर पर वारंटी में कोई परेशानी न आए।</li>
+    <li><strong>Dual Printing:</strong> अपनी सुविधानुसार <strong>80mm Thermal Receipt (POS रोल)</strong> या <strong>A4 Full GST Tax Invoice</strong> में प्रिंट निकालें।</li>
+    <li><strong>WhatsApp शेयर:</strong> एक क्लिक में ग्राहक के मोबाइल पर पूरा बिल विवरण, IMEI और वारंटी नोट WhatsApp द्वारा भेजें।</li>
+  </ul>
+
+  <!-- FOOTER -->
+  <div class="footer">
+    <span>MobileShop POS Desktop System v1.0.0</span>
+    <span>Generated on 28-Nov-2026 | Indian Mobile Retail Edition</span>
+  </div>
+
+</body>
+</html>
