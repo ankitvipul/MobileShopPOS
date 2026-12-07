@@ -609,8 +609,10 @@ function ProfitLossReport({ hasPermission }) {
         window.electronAPI.db.query(
           `SELECT i.id, i.invoice_no, i.invoice_date as created_at, i.total_amount as revenue,
                   COALESCE(
-                    (SELECT SUM(ii.quantity * ii.purchase_rate)
+                    (SELECT SUM(ii.quantity * COALESCE(NULLIF(ii.purchase_rate, 0), im.purchase_rate, p.purchase_rate, 0))
                      FROM invoice_items ii
+                     LEFT JOIN imei_inventory im ON ii.imei_id = im.id
+                     LEFT JOIN products p ON ii.product_id = p.id
                      WHERE ii.invoice_id = i.id), 0
                   ) as cost
            FROM sales_invoices i
@@ -618,16 +620,17 @@ function ProfitLossReport({ hasPermission }) {
            ORDER BY i.id DESC`, [range.from, range.to]
         ),
         window.electronAPI.db.query(
-          `SELECT ii.item_name as name, COALESCE(p.brand, 'Device') as brand,
+          `SELECT ii.item_name as name, COALESCE(im.brand, p.brand, 'Device') as brand,
                   SUM(ii.quantity) as qty_sold,
                   SUM(ii.total_price) as revenue,
-                  SUM(ii.quantity * ii.purchase_rate) as cost
+                  SUM(ii.quantity * COALESCE(NULLIF(ii.purchase_rate, 0), im.purchase_rate, p.purchase_rate, 0)) as cost
            FROM invoice_items ii
+           LEFT JOIN imei_inventory im ON ii.imei_id = im.id
            LEFT JOIN products p ON ii.product_id = p.id
            JOIN sales_invoices i ON ii.invoice_id = i.id
            WHERE i.is_cancelled = 0 AND i.invoice_date BETWEEN ? AND ?
            GROUP BY ii.item_name
-           ORDER BY (SUM(ii.total_price) - SUM(ii.quantity * ii.purchase_rate)) DESC
+           ORDER BY (SUM(ii.total_price) - SUM(ii.quantity * COALESCE(NULLIF(ii.purchase_rate, 0), im.purchase_rate, p.purchase_rate, 0))) DESC
            LIMIT 50`, [range.from, range.to]
         ),
       ]);
