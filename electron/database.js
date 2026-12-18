@@ -147,7 +147,7 @@ CREATE TABLE IF NOT EXISTS sales_invoices (
   total_amount    REAL NOT NULL,
   paid_amount     REAL DEFAULT 0,
   balance_due     REAL DEFAULT 0,
-  payment_mode    TEXT DEFAULT 'cash' CHECK(payment_mode IN ('cash','upi','card','credit','mixed')),
+  payment_mode    TEXT DEFAULT 'cash' CHECK(payment_mode IN ('cash','upi','card','credit','mixed','finance','split')),
   notes           TEXT,
   created_by      INTEGER,
   is_cancelled    INTEGER DEFAULT 0,
@@ -394,6 +394,82 @@ function runMigrations(database) {
     }
     const settingsCols = database.prepare("PRAGMA table_info(settings)").all().map(c => c.name);
     if (!settingsCols.includes('updated_at')) database.exec("ALTER TABLE settings ADD COLUMN updated_at TEXT;");
+
+    // Migrate existing sales_invoices CHECK constraint to allow 'finance' and 'split'
+    const salesTbl = database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='sales_invoices'").get();
+    if (salesTbl && salesTbl.sql && (!salesTbl.sql.includes("'finance'") || !salesTbl.sql.includes("'split'"))) {
+      const existingCols = database.prepare("PRAGMA table_info(sales_invoices)").all().map(c => c.name);
+      const allowedNewCols = new Set([
+        'id', 'invoice_no', 'invoice_date', 'customer_id', 'customer_name', 'customer_phone',
+        'subtotal', 'discount_amount', 'gst_amount', 'total_amount', 'paid_amount', 'balance_due',
+        'payment_mode', 'notes', 'created_by', 'is_cancelled', 'created_at',
+        'customer_gstin', 'customer_address', 'place_of_supply', 'is_interstate',
+        'cgst_amount', 'sgst_amount', 'igst_amount',
+        'cash_paid', 'upi_paid', 'card_paid',
+        'finance_amount', 'finance_company', 'finance_downpayment', 'finance_ref_no',
+        'credit_amount', 'upi_ref_no', 'card_ref_no',
+        'sync_uuid', 'updated_at', 'deleted_at',
+      ]);
+      const copyCols = existingCols.filter(c => allowedNewCols.has(c));
+      const colsCsv = copyCols.map(c => `"${c}"`).join(', ');
+
+      database.pragma('foreign_keys = OFF');
+      try {
+        const rebuildSalesInvoices = database.transaction(() => {
+          database.exec('DROP TABLE IF EXISTS sales_invoices_new;');
+          database.exec(`
+            CREATE TABLE sales_invoices_new (
+              id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+              invoice_no          TEXT UNIQUE NOT NULL,
+              invoice_date        TEXT DEFAULT (date('now','localtime')),
+              customer_id         INTEGER,
+              customer_name       TEXT NOT NULL,
+              customer_phone      TEXT,
+              subtotal            REAL NOT NULL,
+              discount_amount     REAL DEFAULT 0,
+              gst_amount          REAL DEFAULT 0,
+              total_amount        REAL NOT NULL,
+              paid_amount         REAL DEFAULT 0,
+              balance_due         REAL DEFAULT 0,
+              payment_mode        TEXT DEFAULT 'cash' CHECK(payment_mode IN ('cash','upi','card','credit','mixed','finance','split')),
+              notes               TEXT,
+              created_by          INTEGER,
+              is_cancelled        INTEGER DEFAULT 0,
+              created_at          TEXT DEFAULT (datetime('now','localtime')),
+              customer_gstin      TEXT,
+              customer_address    TEXT,
+              place_of_supply     TEXT,
+              is_interstate       INTEGER DEFAULT 0,
+              cgst_amount         REAL DEFAULT 0,
+              sgst_amount         REAL DEFAULT 0,
+              igst_amount         REAL DEFAULT 0,
+              cash_paid           REAL DEFAULT 0,
+              upi_paid            REAL DEFAULT 0,
+              card_paid           REAL DEFAULT 0,
+              finance_amount      REAL DEFAULT 0,
+              finance_company     TEXT,
+              finance_downpayment REAL DEFAULT 0,
+              finance_ref_no      TEXT,
+              credit_amount       REAL DEFAULT 0,
+              upi_ref_no          TEXT,
+              card_ref_no         TEXT,
+              sync_uuid           TEXT,
+              updated_at          TEXT,
+              deleted_at          TEXT,
+              FOREIGN KEY (customer_id) REFERENCES customers(id),
+              FOREIGN KEY (created_by)  REFERENCES users(id)
+            );
+          `);
+          database.exec(`INSERT INTO sales_invoices_new (${colsCsv}) SELECT ${colsCsv} FROM sales_invoices;`);
+          database.exec('DROP TABLE sales_invoices;');
+          database.exec('ALTER TABLE sales_invoices_new RENAME TO sales_invoices;');
+        });
+        rebuildSalesInvoices();
+        console.log('[DB Migration] Upgraded sales_invoices payment_mode constraint for finance/split.');
+      } finally {
+        database.pragma('foreign_keys = ON');
+      }
+    }
   } catch (err) {
     console.warn('[DB Migration Warning]:', err.message);
   }

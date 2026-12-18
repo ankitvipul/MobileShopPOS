@@ -103,7 +103,7 @@ const SCHEMA_STATEMENTS = [
     total_amount        REAL NOT NULL,
     paid_amount         REAL DEFAULT 0,
     balance_due         REAL DEFAULT 0,
-    payment_mode        TEXT DEFAULT 'cash' CHECK(payment_mode IN ('cash','upi','card','credit','mixed')),
+    payment_mode        TEXT DEFAULT 'cash' CHECK(payment_mode IN ('cash','upi','card','credit','mixed','finance','split')),
     notes               TEXT,
     created_by          INTEGER,
     is_cancelled        INTEGER DEFAULT 0,

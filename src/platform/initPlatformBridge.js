@@ -129,13 +129,14 @@ export async function initPlatformBridge() {
       }
       return candidate;
     },
-    savePdf: async ({ html, invoiceNo }) => {
+    savePdf: async ({ html, htmlContent, invoiceNo }) => {
       try {
+        const content = htmlContent || html;
         const safeName = `${(invoiceNo || 'Invoice').replace(/[^a-zA-Z0-9_-]/g, '_')}.html`;
-        if (isNative && html) {
+        if (isNative && content) {
           const res = await Filesystem.writeFile({
             path: safeName,
-            data: html,
+            data: content,
             directory: Directory.Cache,
             encoding: Encoding.UTF8,
           });

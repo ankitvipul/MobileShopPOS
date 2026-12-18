@@ -102,6 +102,12 @@ const Modal = ({ open, onClose, title, children, wide = false, icon: Icon = null
 
 // ─── Main Stock Page ──────────────────────────────────────────────────────────
 
+async function deleteImeiRecord(id) {
+  await window.electronAPI.db.run('UPDATE invoice_items SET imei_id = NULL WHERE imei_id = ?', [id]);
+  await window.electronAPI.db.run('UPDATE second_hand_purchases SET imei_inventory_id = NULL WHERE imei_inventory_id = ?', [id]);
+  await window.electronAPI.db.run('DELETE FROM imei_inventory WHERE id = ?', [id]);
+}
+
 export default function StockPage() {
   const [activeTab, setActiveTab] = useState('handsets'); // 'handsets' | 'accessories' | 'second_hand'
   const [isAdmin, setIsAdmin] = useState(true);
@@ -303,16 +309,25 @@ function HandsetsTab({ isAdmin, showToast }) {
       const rows = await window.electronAPI.db.query(sql, params);
       setItems(rows || []);
 
-      // Load summary stats
+      // Load summary stats (Smartphones + Keypad Phones + Accessories for total valuation)
       const countRes = await window.electronAPI.db.get(`
         SELECT 
           COUNT(*) as total,
           SUM(CASE WHEN status = 'available' THEN 1 ELSE 0 END) as available,
           SUM(CASE WHEN status = 'sold' THEN 1 ELSE 0 END) as sold,
-          SUM(CASE WHEN status = 'available' THEN purchase_rate ELSE 0 END) as totalValue
+          COALESCE(SUM(CASE WHEN status = 'available' THEN purchase_rate ELSE 0 END), 0) as totalValue
         FROM imei_inventory
       `);
-      setStats(countRes || { total: 0, available: 0, sold: 0, totalValue: 0 });
+      const prodValRes = await window.electronAPI.db.get(`
+        SELECT COALESCE(SUM(stock_qty * purchase_rate), 0) as prodValue
+        FROM products
+      `);
+      setStats({
+        total: countRes?.total || 0,
+        available: countRes?.available || 0,
+        sold: countRes?.sold || 0,
+        totalValue: (countRes?.totalValue || 0) + (prodValRes?.prodValue || 0),
+      });
     } catch (err) {
       showToast('Error loading handsets: ' + err.message, 'error');
     } finally {
@@ -540,8 +555,7 @@ function HandsetsTab({ isAdmin, showToast }) {
       return;
     }
     try {
-      await window.electronAPI.db.run('UPDATE invoice_items SET imei_id = NULL WHERE imei_id = ?', [id]);
-      await window.electronAPI.db.run('DELETE FROM imei_inventory WHERE id = ?', [id]);
+      await deleteImeiRecord(id);
       showToast('Handset deleted from inventory successfully');
       setDeleteId(null);
       loadData();
@@ -1091,12 +1105,13 @@ function AccessoriesTab({ isAdmin, showToast }) {
   // Barcode Print Modal State
   const [printBarcodeItem, setPrintBarcodeItem] = useState(null);
   const [deleteAccessoryId, setDeleteAccessoryId] = useState(null);
+  const [stats, setStats] = useState({ models: 0, units: 0, accValue: 0, totalValue: 0 });
 
   const loadData = useCallback(async () => {
     if (!window.electronAPI?.db) return;
     setLoading(true);
     try {
-      let sql = "SELECT * FROM products WHERE category != 'Keypad Phones'";
+      let sql = "SELECT * FROM products WHERE COALESCE(category, '') != 'Keypad Phones'";
       const params = [];
       if (search.trim()) {
         const q = `%${search.trim()}%`;
@@ -1111,6 +1126,33 @@ function AccessoriesTab({ isAdmin, showToast }) {
 
       const rows = await window.electronAPI.db.query(sql, params);
       setItems(rows || []);
+
+      // Load unfiltered summary stats (Accessories value + Total Shop Stock Value)
+      const [accRes, prodRes, imeiRes] = await Promise.all([
+        window.electronAPI.db.get(`
+          SELECT
+            COUNT(*) as models,
+            COALESCE(SUM(COALESCE(stock_qty, 0)), 0) as units,
+            COALESCE(SUM(COALESCE(stock_qty, 0) * COALESCE(purchase_rate, 0)), 0) as accValue
+          FROM products
+          WHERE COALESCE(category, '') != 'Keypad Phones'
+        `),
+        window.electronAPI.db.get(`
+          SELECT COALESCE(SUM(COALESCE(stock_qty, 0) * COALESCE(purchase_rate, 0)), 0) as prodValue
+          FROM products
+        `),
+        window.electronAPI.db.get(`
+          SELECT COALESCE(SUM(COALESCE(purchase_rate, 0)), 0) as imeiValue
+          FROM imei_inventory
+          WHERE status = 'available'
+        `),
+      ]);
+      setStats({
+        models: accRes?.models || 0,
+        units: accRes?.units || 0,
+        accValue: accRes?.accValue || 0,
+        totalValue: (prodRes?.prodValue || 0) + (imeiRes?.imeiValue || 0),
+      });
     } catch (err) {
       showToast('Error loading accessories: ' + err.message, 'error');
     } finally {
@@ -1168,7 +1210,7 @@ function AccessoriesTab({ isAdmin, showToast }) {
     const newQty = Math.max(0, (item.stock_qty || 0) + delta);
     try {
       await window.electronAPI.db.run(
-        'UPDATE products SET stock_qty = ? WHERE id = ?',
+        "UPDATE products SET stock_qty = ?, updated_at = datetime('now','localtime') WHERE id = ?",
         [newQty, item.id]
       );
       showToast(`Stock updated: ${item.name} (${newQty} units)`);
@@ -1264,6 +1306,50 @@ function AccessoriesTab({ isAdmin, showToast }) {
 
   return (
     <div className="space-y-5">
+      {/* Top Accessories Summary Cards */}
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${isAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-4`}>
+        <div className="card flex items-center gap-3">
+          <div className="p-2.5 rounded-lg bg-primary-600/20 text-primary-400">
+            <Barcode size={20} />
+          </div>
+          <div>
+            <p className="text-xs text-shop-muted">Accessory Items</p>
+            <p className="text-xl font-bold text-shop-text">{stats.models}</p>
+          </div>
+        </div>
+        <div className="card flex items-center gap-3">
+          <div className="p-2.5 rounded-lg bg-green-500/20 text-green-400">
+            <CheckCircle2 size={20} />
+          </div>
+          <div>
+            <p className="text-xs text-shop-muted">Total Units in Stock</p>
+            <p className="text-xl font-bold text-green-400">{stats.units}</p>
+          </div>
+        </div>
+        {isAdmin && (
+          <div className="card flex items-center gap-3">
+            <div className="p-2.5 rounded-lg bg-yellow-500/20 text-yellow-400">
+              <Package size={20} />
+            </div>
+            <div>
+              <p className="text-xs text-shop-muted">Accessories Stock Value</p>
+              <p className="text-xl font-bold text-yellow-400">{formatCurrency(stats.accValue)}</p>
+            </div>
+          </div>
+        )}
+        {isAdmin && (
+          <div className="card flex items-center gap-3">
+            <div className="p-2.5 rounded-lg bg-emerald-500/20 text-emerald-400">
+              <Package size={20} />
+            </div>
+            <div>
+              <p className="text-xs text-shop-muted">Total Shop Stock Value</p>
+              <p className="text-xl font-bold text-emerald-400">{formatCurrency(stats.totalValue)}</p>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Search and Action Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="flex flex-1 items-center gap-2">
@@ -1573,6 +1659,15 @@ function AccessoriesTab({ isAdmin, showToast }) {
             </div>
           </div>
 
+          {isAdmin && (
+            <div className="px-3 py-2 rounded-lg bg-shop-bg/70 border border-shop-border flex items-center justify-between text-xs">
+              <span className="text-shop-muted">Stock Valuation (Qty × Purchase Price):</span>
+              <span className="font-bold font-mono text-yellow-400">
+                {formatCurrency((Number(formData.stock_qty) || 0) * (Number(formData.purchase_rate) || 0))}
+              </span>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-3 border-t border-shop-border">
             <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">
               Cancel
@@ -1593,7 +1688,7 @@ function AccessoriesTab({ isAdmin, showToast }) {
           icon={Printer}
         >
           <div className="space-y-4 text-center">
-            <div className="p-6 bg-white text-black rounded-lg border max-w-xs mx-auto text-center font-mono">
+            <div className="print-area p-6 bg-white text-black rounded-lg border max-w-xs mx-auto text-center font-mono">
               <p className="text-xs font-bold uppercase truncate">{printBarcodeItem.name}</p>
               <p className="text-xl font-bold my-2 tracking-widest">{printBarcodeItem.barcode}</p>
               <div className="h-10 bg-black/90 mx-auto w-48 flex items-center justify-center text-white text-[10px] tracking-widest">
@@ -2250,7 +2345,7 @@ function SecondHandTab({ isAdmin, showToast }) {
           icon={FileText}
         >
           <div className="space-y-4">
-            <div className="p-5 bg-white text-black rounded-lg border font-sans text-xs space-y-3">
+            <div className="print-area p-5 bg-white text-black rounded-lg border font-sans text-xs space-y-3">
               <div className="border-b pb-2 text-center">
                 <h3 className="text-base font-bold uppercase tracking-wider">Used Mobile Purchase Agreement</h3>
                 <p className="text-[10px] text-gray-500">Legal Bill of Sale & Ownership Transfer Deed</p>
@@ -2402,8 +2497,7 @@ function SoldItemsTab({ isAdmin, showToast }) {
   const handleConfirmDelete = async () => {
     if (!isAdmin || !deleteItem) return;
     try {
-      await window.electronAPI.db.run('UPDATE invoice_items SET imei_id = NULL WHERE imei_id = ?', [deleteItem.id]);
-      await window.electronAPI.db.run('DELETE FROM imei_inventory WHERE id = ?', [deleteItem.id]);
+      await deleteImeiRecord(deleteItem.id);
       showToast('Sold handset record deleted permanently from system', 'success');
       setDeleteItem(null);
       loadSoldItems();
@@ -2898,6 +2992,7 @@ function KeypadPhonesTab({ isAdmin, showToast }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [deleteKeypadId, setDeleteKeypadId] = useState(null);
+  const [stats, setStats] = useState({ models: 0, units: 0, keypadValue: 0, totalValue: 0 });
 
   const [formData, setFormData] = useState({
     brandSelect: KEYPAD_BRANDS[0],
@@ -2929,6 +3024,33 @@ function KeypadPhonesTab({ isAdmin, showToast }) {
       sql += ' ORDER BY id DESC';
       const rows = await window.electronAPI.db.query(sql, params);
       setItems(rows || []);
+
+      // Load unfiltered summary stats (Keypad value + Total Shop Stock Value)
+      const [keypadRes, prodRes, imeiRes] = await Promise.all([
+        window.electronAPI.db.get(`
+          SELECT
+            COUNT(*) as models,
+            COALESCE(SUM(COALESCE(stock_qty, 0)), 0) as units,
+            COALESCE(SUM(COALESCE(stock_qty, 0) * COALESCE(purchase_rate, 0)), 0) as keypadValue
+          FROM products
+          WHERE category = 'Keypad Phones'
+        `),
+        window.electronAPI.db.get(`
+          SELECT COALESCE(SUM(COALESCE(stock_qty, 0) * COALESCE(purchase_rate, 0)), 0) as prodValue
+          FROM products
+        `),
+        window.electronAPI.db.get(`
+          SELECT COALESCE(SUM(COALESCE(purchase_rate, 0)), 0) as imeiValue
+          FROM imei_inventory
+          WHERE status = 'available'
+        `),
+      ]);
+      setStats({
+        models: keypadRes?.models || 0,
+        units: keypadRes?.units || 0,
+        keypadValue: keypadRes?.keypadValue || 0,
+        totalValue: (prodRes?.prodValue || 0) + (imeiRes?.imeiValue || 0),
+      });
     } catch (err) {
       console.error(err);
       showToast('Failed to load keypad phones', 'error');
@@ -3049,14 +3171,20 @@ function KeypadPhonesTab({ isAdmin, showToast }) {
         `UPDATE products SET stock_qty = ?, updated_at = datetime('now','localtime') WHERE id = ?`,
         [newQty, item.id]
       );
+      showToast(`Stock updated: ${item.brand ? `${item.brand} ` : ''}${item.name} (${newQty} units)`);
       loadData();
     } catch (err) {
-      showToast('Stock update failed', 'error');
+      showToast('Stock update failed: ' + err.message, 'error');
     }
   };
 
   const handleDelete = async (id) => {
+    if (!isAdmin) {
+      showToast('Only Admin has permission to delete keypad phones', 'error');
+      return;
+    }
     try {
+      await window.electronAPI.db.run('UPDATE invoice_items SET product_id = NULL WHERE product_id = ?', [id]);
       await window.electronAPI.db.run('DELETE FROM products WHERE id = ?', [id]);
       showToast('Keypad phone deleted from stock');
       setDeleteKeypadId(null);
@@ -3068,6 +3196,54 @@ function KeypadPhonesTab({ isAdmin, showToast }) {
 
   return (
     <div className="space-y-5">
+      {/* Top Keypad Stock Summary Cards */}
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${isAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-4`}>
+        <div className="card flex items-center gap-3">
+          <div className="p-2.5 rounded-lg bg-primary-600/20 text-primary-400">
+            <Phone size={20} />
+          </div>
+          <div>
+            <p className="text-xs text-shop-muted">Keypad Models</p>
+            <p className="text-xl font-bold text-shop-text">{stats.models}</p>
+          </div>
+        </div>
+        <div className="card flex items-center gap-3">
+          <div className="p-2.5 rounded-lg bg-green-500/20 text-green-400">
+            <CheckCircle2 size={20} />
+          </div>
+          <div>
+            <p className="text-xs text-shop-muted">Total Units in Stock</p>
+            <p className="text-xl font-bold text-green-400">{stats.units}</p>
+          </div>
+        </div>
+        {isAdmin && (
+          <div className="card flex items-center gap-3">
+            <div className="p-2.5 rounded-lg bg-yellow-500/20 text-yellow-400">
+              <Package size={20} />
+            </div>
+            <div>
+              <p className="text-xs text-shop-muted">Keypad Stock Value</p>
+              <p className="text-xl font-bold text-yellow-400">
+                {formatCurrency(stats.keypadValue)}
+              </p>
+            </div>
+          </div>
+        )}
+        {isAdmin && (
+          <div className="card flex items-center gap-3">
+            <div className="p-2.5 rounded-lg bg-emerald-500/20 text-emerald-400">
+              <Package size={20} />
+            </div>
+            <div>
+              <p className="text-xs text-shop-muted">Total Shop Stock Value</p>
+              <p className="text-xl font-bold text-emerald-400">
+                {formatCurrency(stats.totalValue)}
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
         <div className="relative flex-1 max-w-md">
@@ -3095,7 +3271,7 @@ function KeypadPhonesTab({ isAdmin, showToast }) {
               <tr className="border-b border-shop-border bg-shop-card/80 text-shop-muted uppercase text-[11px]">
                 <th className="py-3 px-4">Brand & Model</th>
                 <th className="py-3 px-4">Barcode / Code</th>
-                <th className="py-3 px-4 text-right">Purchase (₹)</th>
+                {isAdmin && <th className="py-3 px-4 text-right">Purchase (₹)</th>}
                 <th className="py-3 px-4 text-right">Selling (₹)</th>
                 <th className="py-3 px-4 text-center">Stock Qty</th>
                 <th className="py-3 px-4 text-right">Actions</th>
@@ -3104,11 +3280,11 @@ function KeypadPhonesTab({ isAdmin, showToast }) {
             <tbody className="divide-y divide-shop-border/50">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-shop-muted">Loading keypad phones...</td>
+                  <td colSpan={isAdmin ? 6 : 5} className="py-12 text-center text-shop-muted">Loading keypad phones...</td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-shop-muted">
+                  <td colSpan={isAdmin ? 6 : 5} className="py-12 text-center text-shop-muted">
                     No keypad phones in stock yet. Click "Add Keypad Phone" to add!
                   </td>
                 </tr>
@@ -3122,7 +3298,7 @@ function KeypadPhonesTab({ isAdmin, showToast }) {
                         <div className="text-[10px] text-shop-muted">HSN: {item.hsn_code || '8517'} | GST: {item.gst_percent || 18}%</div>
                       </td>
                       <td className="py-3 px-4 font-mono text-shop-muted">{item.barcode || '—'}</td>
-                      <td className="py-3 px-4 text-right font-mono">{formatCurrency(item.purchase_rate)}</td>
+                      {isAdmin && <td className="py-3 px-4 text-right font-mono">{formatCurrency(item.purchase_rate)}</td>}
                       <td className="py-3 px-4 text-right font-mono font-bold text-green-400">{formatCurrency(item.selling_price)}</td>
                       <td className="py-3 px-4">
                         <div className="flex items-center justify-center gap-2">
@@ -3323,6 +3499,15 @@ function KeypadPhonesTab({ isAdmin, showToast }) {
                 />
               </div>
             </div>
+
+            {isAdmin && (
+              <div className="px-3 py-2 rounded-lg bg-shop-bg/70 border border-shop-border flex items-center justify-between text-xs">
+                <span className="text-shop-muted">Stock Valuation (Qty × Purchase Price):</span>
+                <span className="font-bold font-mono text-yellow-400">
+                  {formatCurrency((Number(formData.stock_qty) || 0) * (Number(formData.purchase_rate) || 0))}
+                </span>
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 pt-3 border-t border-shop-border">
               <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary text-xs">

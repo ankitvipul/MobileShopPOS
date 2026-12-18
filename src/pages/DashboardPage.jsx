@@ -38,6 +38,10 @@ export default function DashboardPage() {
     profitMarginPercent: 0,
     pendingRepairsCount: 0,
     lowStockCount: 0,
+    totalStockValue: 0,
+    smartphonesAvailable: 0,
+    keypadQty: 0,
+    accessoryQty: 0,
   });
 
   const [recentInvoices, setRecentInvoices] = useState([]);
@@ -75,13 +79,13 @@ export default function DashboardPage() {
         WHERE invoice_date = ? AND is_cancelled = 0
       `, [today]);
 
-      // 2. Extra Payments recorded today (e.g. Khata payments received)
+      // 2. Extra Payments recorded today (standalone Khata payments without linked invoice, avoiding double-count with salesRow)
       const paymentsRow = await window.electronAPI.db.get(`
         SELECT 
           COALESCE(SUM(CASE WHEN payment_mode = 'cash' THEN amount ELSE 0 END), 0) as cash_payments,
           COALESCE(SUM(CASE WHEN payment_mode != 'cash' THEN amount ELSE 0 END), 0) as upi_payments
         FROM payments
-        WHERE payment_date = ? AND party_type = 'customer'
+        WHERE payment_date = ? AND party_type = 'customer' AND invoice_id IS NULL
       `, [today]);
 
       // 3. Total Outstanding Customer Udhaar across all customers
@@ -99,8 +103,10 @@ export default function DashboardPage() {
       const profitRow = await window.electronAPI.db.get(`
         SELECT 
           COALESCE(SUM(ii.total_price), 0) as revenue,
-          COALESCE(SUM(ii.purchase_rate * ii.quantity), 0) as cost
+          COALESCE(SUM(COALESCE(NULLIF(ii.purchase_rate, 0), im.purchase_rate, p.purchase_rate, 0) * ii.quantity), 0) as cost
         FROM invoice_items ii
+        LEFT JOIN imei_inventory im ON ii.imei_id = im.id
+        LEFT JOIN products p ON ii.product_id = p.id
         JOIN sales_invoices si ON ii.invoice_id = si.id
         WHERE si.invoice_date = ? AND si.is_cancelled = 0
       `, [today]);
@@ -149,6 +155,25 @@ export default function DashboardPage() {
         ORDER BY stock_qty ASC LIMIT 5
       `);
 
+      // 10. Stock Valuation (Smartphones + Keypad Phones + Accessories)
+      const imeiStockRow = await window.electronAPI.db.get(`
+        SELECT COUNT(*) as cnt, COALESCE(SUM(COALESCE(purchase_rate, 0)), 0) as val
+        FROM imei_inventory
+        WHERE status = 'available'
+      `);
+      const keypadStockRow = await window.electronAPI.db.get(`
+        SELECT COALESCE(SUM(COALESCE(stock_qty, 0)), 0) as qty, COALESCE(SUM(COALESCE(stock_qty, 0) * COALESCE(purchase_rate, 0)), 0) as val
+        FROM products
+        WHERE category = 'Keypad Phones'
+      `);
+      const accStockRow = await window.electronAPI.db.get(`
+        SELECT COALESCE(SUM(COALESCE(stock_qty, 0)), 0) as qty, COALESCE(SUM(COALESCE(stock_qty, 0) * COALESCE(purchase_rate, 0)), 0) as val
+        FROM products
+        WHERE COALESCE(category, '') != 'Keypad Phones'
+      `);
+
+      const totalStockValue = (imeiStockRow?.val || 0) + (keypadStockRow?.val || 0) + (accStockRow?.val || 0);
+
       const cashInHand = (salesRow?.cash_from_sales || 0) + (paymentsRow?.cash_payments || 0);
       const upiCollection = (salesRow?.upi_from_sales || 0) + (paymentsRow?.upi_payments || 0);
 
@@ -163,6 +188,10 @@ export default function DashboardPage() {
         profitMarginPercent: marginPct,
         pendingRepairsCount: repairsCountRow?.cnt || 0,
         lowStockCount: lowStockCountRow?.cnt || 0,
+        totalStockValue,
+        smartphonesAvailable: imeiStockRow?.cnt || 0,
+        keypadQty: keypadStockRow?.qty || 0,
+        accessoryQty: accStockRow?.qty || 0,
       });
 
       setRecentInvoices(recentInvList || []);
@@ -340,8 +369,8 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* ─── SECOND ROW: REPAIR STATUS & LOW STOCK ALERTS ────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {/* ─── SECOND ROW: REPAIR STATUS, LOW STOCK & TOTAL STOCK VALUATION ──── */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div
           onClick={() => navigate('/repairs')}
           className="card p-3.5 bg-blue-950/20 border-blue-500/30 flex items-center justify-between cursor-pointer hover:bg-blue-950/30 transition-colors"
@@ -356,7 +385,7 @@ export default function DashboardPage() {
             </div>
           </div>
           <span className="text-xs text-blue-400 flex items-center gap-1">
-            Open Repairs Queue <ChevronRight size={14} />
+            Open Queue <ChevronRight size={14} />
           </span>
         </div>
 
@@ -375,6 +404,29 @@ export default function DashboardPage() {
           </div>
           <span className="text-xs text-amber-400 flex items-center gap-1">
             Check Stock <ChevronRight size={14} />
+          </span>
+        </div>
+
+        <div
+          onClick={() => navigate('/stock')}
+          className="card p-3.5 bg-emerald-950/20 border-emerald-500/30 flex items-center justify-between cursor-pointer hover:bg-emerald-950/30 transition-colors"
+        >
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-lg bg-emerald-600/20 text-emerald-400">
+              <Package size={20} />
+            </div>
+            <div>
+              <p className="text-xs text-shop-muted uppercase font-semibold">Total Stock Value</p>
+              <p className="text-lg font-bold text-emerald-300 font-mono">
+                {isAdmin ? formatCurrency(stats.totalStockValue) : '—'}
+              </p>
+              <p className="text-[11px] text-shop-muted">
+                Smart: {stats.smartphonesAvailable} | Keypad: {stats.keypadQty} | Acc: {stats.accessoryQty}
+              </p>
+            </div>
+          </div>
+          <span className="text-xs text-emerald-400 flex items-center gap-1">
+            View Stock <ChevronRight size={14} />
           </span>
         </div>
       </div>

@@ -285,7 +285,7 @@ function SalesReport({ hasPermission }) {
   };
 
   const modeColors = {
-    cash: 'text-green-400', upi: 'text-blue-400', card: 'text-purple-400', credit: 'text-yellow-400',
+    cash: 'text-green-400', upi: 'text-blue-400', card: 'text-purple-400', finance: 'text-amber-400', split: 'text-cyan-400', credit: 'text-yellow-400',
   };
 
   return (
@@ -338,8 +338,8 @@ function SalesReport({ hasPermission }) {
           {data.byMode.length > 0 && (
             <div className="card">
               <h3 className="text-sm font-semibold text-shop-text mb-4">Sales by Payment Mode</h3>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {['cash', 'upi', 'card', 'credit'].map((mode) => {
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                {['cash', 'upi', 'card', 'finance', 'split', 'credit'].map((mode) => {
                   const row = data.byMode.find((r) => r.payment_mode?.toLowerCase() === mode);
                   return (
                     <div key={mode} className="rounded-xl border border-shop-border bg-shop-bg/40 p-4">
@@ -454,7 +454,7 @@ function SalesReport({ hasPermission }) {
             {/* Body */}
             <div className="overflow-y-auto p-5 flex-1 bg-neutral-900 flex justify-center">
               {reprintLayout === 'thermal' ? (
-                <div className="w-[340px] bg-white text-black p-4 font-mono text-[11px] shadow-2xl space-y-2 border">
+                <div className="print-area w-[340px] bg-white text-black p-4 font-mono text-[11px] shadow-2xl space-y-2 border">
                   <div className="text-center space-y-0.5 border-b pb-2 border-black/40">
                     <h2 className="text-sm font-black uppercase">{reprintData.store?.shop_name || 'Mobile Shop'}</h2>
                     {reprintData.store?.shop_address && (
@@ -500,7 +500,7 @@ function SalesReport({ hasPermission }) {
                   <p className="text-[9px] text-center text-gray-600 pt-1">*** Duplicate Bill Copy ***</p>
                 </div>
               ) : (
-                <div className="w-full max-w-[760px] bg-white text-black p-6 font-sans text-xs shadow-2xl space-y-3 border">
+                <div className="print-area w-full max-w-[760px] bg-white text-black p-6 font-sans text-xs shadow-2xl space-y-3 border">
                   <div className="flex justify-between items-start border-b-2 border-black pb-2">
                     <div>
                       <h1 className="text-lg font-black uppercase text-gray-900">{reprintData.store?.shop_name || 'Mobile Shop'}</h1>
@@ -802,7 +802,7 @@ function StockReport() {
       const [inventoryVal, lowStock, imeiStats, stockMovement] = await Promise.all([
         window.electronAPI.db.get(
           `SELECT
-            COALESCE(SUM(p.stock_qty * p.purchase_rate), 0) as product_value,
+            COALESCE(SUM(COALESCE(p.stock_qty, 0) * COALESCE(p.purchase_rate, 0)), 0) as product_value,
             COUNT(p.id) as product_count
            FROM products p`
         ),

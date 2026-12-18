@@ -16,15 +16,15 @@ export default function LedgerPage() {
   const [onlyDueFilter, setOnlyDueFilter] = useState(false);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState(null);
-  const [isAdmin, setIsAdmin] = useState(true);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   // Check user role
   useEffect(() => {
     try {
-      const stored = localStorage.getItem('mobileshop_user');
+      const stored = localStorage.getItem('pos_user') || localStorage.getItem('user');
       if (stored) {
         const u = JSON.parse(stored);
-        setIsAdmin(u.role === 'admin');
+        setIsAdmin(u?.role === 'admin');
       }
     } catch (e) {}
   }, []);
@@ -83,8 +83,9 @@ export default function LedgerPage() {
     if (!window.electronAPI?.db) return;
     setLoading(true);
     try {
+      let rows = [];
       if (activeTab === 'customers') {
-        const rows = await window.electronAPI.db.query(`
+        rows = await window.electronAPI.db.query(`
           SELECT c.*, 
             COALESCE((
               SELECT SUM(balance_due) 
@@ -94,32 +95,37 @@ export default function LedgerPage() {
           FROM customers c
           ORDER BY current_due DESC, c.name ASC
         `);
-        setParties(rows || []);
-        if (rows?.length > 0 && !selectedParty) {
-          setSelectedParty(rows[0]);
-        }
       } else {
-        const rows = await window.electronAPI.db.query(`
+        rows = await window.electronAPI.db.query(`
           SELECT d.*, 
-            COALESCE((
-              SELECT SUM(total_amount - paid_amount) 
-              FROM purchase_entries 
-              WHERE distributor_id = d.id
-            ), 0) as current_due
+            MAX(0,
+              COALESCE((
+                SELECT SUM(total_amount - paid_amount) 
+                FROM purchase_entries 
+                WHERE distributor_id = d.id
+              ), 0) -
+              COALESCE((
+                SELECT SUM(amount)
+                FROM payments
+                WHERE party_type = 'distributor' AND party_id = d.id
+              ), 0)
+            ) as current_due
           FROM distributors d
           ORDER BY current_due DESC, d.name ASC
         `);
-        setParties(rows || []);
-        if (rows?.length > 0 && !selectedParty) {
-          setSelectedParty(rows[0]);
-        }
       }
+      const list = rows || [];
+      setParties(list);
+      setSelectedParty((prev) => {
+        if (!prev) return list[0] || null;
+        return list.find((r) => r.id === prev.id) || list[0] || null;
+      });
     } catch (e) {
       console.error(e);
     } finally {
       setLoading(false);
     }
-  }, [activeTab, selectedParty]);
+  }, [activeTab]);
 
   useEffect(() => {
     loadParties();
@@ -247,34 +253,38 @@ export default function LedgerPage() {
   };
 
   // ─── Delete Customer / Party (Admin Only) ─────────────────────────────────
-  const handleDeleteParty = async () => {
-    if (!selectedParty) return;
+  const deletePartyAccount = async (party) => {
+    if (!party) return;
     if (!isAdmin) {
       showToast('केवल एडमिन को खाता डिलीट करने का अधिकार है', 'error');
       return;
     }
     const isCust = activeTab === 'customers';
     const label = isCust ? 'कस्टमर' : 'सप्लायर';
-    if (!window.confirm(`क्या आप वाकई ${label} "${selectedParty.name}" और इनका पूरा खाता/लेजर रिकॉर्ड हटाना चाहते हैं?`)) {
+    if (!window.confirm(`क्या आप वाकई ${label} "${party.name}" और इनका पूरा खाता/लेजर रिकॉर्ड हटाना चाहते हैं?`)) {
       return;
     }
     try {
       if (isCust) {
-        await window.electronAPI.db.run('UPDATE sales_invoices SET customer_id = NULL WHERE customer_id = ?', [selectedParty.id]);
-        await window.electronAPI.db.run("DELETE FROM payments WHERE party_type = 'customer' AND party_id = ?", [selectedParty.id]);
-        await window.electronAPI.db.run('DELETE FROM customers WHERE id = ?', [selectedParty.id]);
+        await window.electronAPI.db.run('UPDATE sales_invoices SET customer_id = NULL WHERE customer_id = ?', [party.id]);
+        await window.electronAPI.db.run('UPDATE repair_jobs SET customer_id = NULL WHERE customer_id = ?', [party.id]);
+        await window.electronAPI.db.run("DELETE FROM payments WHERE party_type = 'customer' AND party_id = ?", [party.id]);
+        await window.electronAPI.db.run('DELETE FROM customers WHERE id = ?', [party.id]);
       } else {
-        await window.electronAPI.db.run("DELETE FROM payments WHERE party_type = 'distributor' AND party_id = ?", [selectedParty.id]);
-        await window.electronAPI.db.run('DELETE FROM purchase_entries WHERE distributor_id = ?', [selectedParty.id]);
-        await window.electronAPI.db.run('DELETE FROM distributors WHERE id = ?', [selectedParty.id]);
+        await window.electronAPI.db.run('UPDATE imei_inventory SET distributor_id = NULL WHERE distributor_id = ?', [party.id]);
+        await window.electronAPI.db.run("DELETE FROM payments WHERE party_type = 'distributor' AND party_id = ?", [party.id]);
+        await window.electronAPI.db.run('DELETE FROM purchase_entries WHERE distributor_id = ?', [party.id]);
+        await window.electronAPI.db.run('DELETE FROM distributors WHERE id = ?', [party.id]);
       }
       showToast(`${label} का खाता सफलतापूर्वक हटा दिया गया`, 'success');
-      setSelectedParty(null);
+      if (selectedParty?.id === party.id) setSelectedParty(null);
       await loadParties();
     } catch (err) {
       showToast('खाता हटाने में त्रुटि: ' + (err.message || err), 'error');
     }
   };
+
+  const handleDeleteParty = () => deletePartyAccount(selectedParty);
 
   // ─── Record Distributor Purchase Bill ─────────────────────────────────────
   const handleRecordPurchaseBill = async (e) => {
@@ -544,17 +554,7 @@ export default function LedgerPage() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (window.confirm(`क्या आप वाकई ${p.name} का खाता डिलीट करना चाहते हैं?`)) {
-                                window.electronAPI.db.run('UPDATE sales_invoices SET customer_id = NULL WHERE customer_id = ?', [p.id])
-                                  .then(() => window.electronAPI.db.run("DELETE FROM payments WHERE party_type = 'customer' AND party_id = ?", [p.id]))
-                                  .then(() => window.electronAPI.db.run('DELETE FROM customers WHERE id = ?', [p.id]))
-                                  .then(() => {
-                                    showToast('खाता हटा दिया गया');
-                                    if (selectedParty?.id === p.id) setSelectedParty(null);
-                                    loadParties();
-                                  })
-                                  .catch((err) => showToast('खाता हटाने में त्रुटि: ' + err.message, 'error'));
-                              }
+                              deletePartyAccount(p);
                             }}
                             className="p-1 hover:text-red-400 text-shop-muted/60 transition-colors"
                             title="खाता डिलीट करें"

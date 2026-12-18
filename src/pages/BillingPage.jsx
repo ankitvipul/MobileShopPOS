@@ -251,17 +251,22 @@ export default function BillingPage() {
           [q, q, q, q, q]
         );
 
-        // Search accessories / products
+        // Search accessories / keypad phones / products
         const products = await window.electronAPI.db.query(
           `SELECT 
             id, name, brand, category, barcode, 
             selling_price, stock_qty, gst_percent, hsn_code,
             'product' as item_type
            FROM products
-           WHERE (name LIKE ? OR barcode LIKE ? OR brand LIKE ?)
+           WHERE (
+             name LIKE ?
+             OR barcode LIKE ?
+             OR brand LIKE ?
+             OR (COALESCE(brand, '') || ' ' || name) LIKE ?
+           )
              AND stock_qty > 0
-           LIMIT 8`,
-          [q, q, q]
+           ORDER BY id DESC LIMIT 12`,
+          [q, q, q, q]
         );
 
         const combined = [...(handsets || []), ...(products || [])];
@@ -979,6 +984,8 @@ export default function BillingPage() {
         ? 'Cash'
         : savedInvoiceData.paymentMode === 'upi'
         ? `UPI (${savedInvoiceData.upiRefNo || 'Online'})`
+        : savedInvoiceData.paymentMode === 'card'
+        ? 'Card'
         : savedInvoiceData.paymentMode === 'finance'
         ? `${savedInvoiceData.financeCompany} Loan`
         : 'Split Payment';
@@ -1759,7 +1766,7 @@ export default function BillingPage() {
             <div className="overflow-y-auto p-5 flex-1 bg-neutral-900 flex justify-center">
               {printLayout === 'thermal' ? (
                 /* ── 80mm Thermal POS Receipt Layout (Monochromatic Dark + Box Border) ── */
-                <div id="print-thermal" className="w-[340px] bg-white text-black p-1.5 font-mono text-[11px] shadow-2xl border-2 border-black">
+                <div id="print-thermal" className="print-area w-[340px] bg-white text-black p-1.5 font-mono text-[11px] shadow-2xl border-2 border-black">
                   <div className="border border-black p-3 space-y-2">
                   <div className="text-center space-y-0.5 border-b-2 pb-2 border-black">
                     <h2 className="text-sm font-black uppercase tracking-wider text-black">{savedInvoiceData.store.shop_name}</h2>
@@ -1918,7 +1925,7 @@ export default function BillingPage() {
                 </div>
               ) : (
                 /* ── A4 Invoice Layout (Full-Page A4 Portrait Classic Double Border) ── */
-                <div id="print-a4" className="w-full max-w-[800px] min-h-[1060px] bg-white text-black p-1.5 font-sans text-xs shadow-2xl border-2 border-black my-2 flex flex-col">
+                <div id="print-a4" className="print-area w-full max-w-[800px] min-h-[1060px] bg-white text-black p-1.5 font-sans text-xs shadow-2xl border-2 border-black my-2 flex flex-col">
                   <div className="border border-black p-5 flex-1 flex flex-col">
                   {/* Top Header */}
                   <div className="flex justify-between items-start border-b-2 border-black pb-3">
@@ -2116,6 +2123,12 @@ export default function BillingPage() {
                         <span>Amount Received (प्राप्त राशि):</span>
                         <span>₹{(savedInvoiceData.paidAmount ?? (savedInvoiceData.grandTotal - (savedInvoiceData.splitPayments?.credit || 0))).toLocaleString('en-IN')}</span>
                       </div>
+                      {(savedInvoiceData.splitPayments?.financeAmount || 0) > 0 && (
+                        <div className="flex justify-between text-xs pt-1 font-bold">
+                          <span>Finance ({savedInvoiceData.financeCompany || 'Loan'}):</span>
+                          <span className="font-mono">₹{Number(savedInvoiceData.splitPayments.financeAmount).toLocaleString('en-IN')}</span>
+                        </div>
+                      )}
                       {(savedInvoiceData.balanceDue > 0 || (savedInvoiceData.splitPayments?.credit || 0) > 0) && (
                         <div className="flex justify-between text-xs pt-1 font-black border-t border-black text-black">
                           <span>Balance Due (शेष बकाया):</span>

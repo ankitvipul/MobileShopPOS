@@ -55,7 +55,18 @@ function generateUuid() {
 }
 
 function normalizeUrl(url) {
-  return String(url || '').trim().replace(/\/+$/, '');
+  const raw = String(url || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  try {
+    const u = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+    if (u.hostname === 'supabase.com' || u.hostname === 'www.supabase.com') {
+      throw new Error('Dashboard लिंक की जगह Supabase Settings > API से Project URL (https://xxx.supabase.co) डालें।');
+    }
+    return u.origin;
+  } catch (err) {
+    if (err?.message?.includes('Dashboard लिंक')) throw err;
+    return raw;
+  }
 }
 
 async function getDb() {
@@ -88,6 +99,17 @@ export async function saveSyncConfig({ url, anonKey, autoSync }) {
   } else {
     stopAutoSync();
   }
+}
+
+export async function clearSyncConfig() {
+  stopAutoSync();
+  const settings = window.electronAPI?.settings;
+  if (settings) {
+    await settings.set('supabase_url', '');
+    await settings.set('supabase_anon_key', '');
+    await settings.set('supabase_auto_sync', '0');
+  }
+  notifyStatus({ state: 'idle', lastError: null, pushed: 0, pulled: 0 });
 }
 
 async function supabaseFetch(baseUrl, anonKey, path, options = {}) {

@@ -400,7 +400,10 @@ function registerIpcHandlers({ dbPath, readAppSettings, writeAppSettings }) {
           if (res.statusCode >= 200 && res.statusCode < 300) {
             resolve(parsed);
           } else {
-            reject(new Error(parsed?.error_description || parsed?.error?.message || `HTTP ${res.statusCode}: ${raw.slice(0, 200)}`));
+            const err = new Error(parsed?.error_description || parsed?.error?.message || `HTTP ${res.statusCode}: ${raw.slice(0, 200)}`);
+            err.statusCode = res.statusCode;
+            err.oauthError = parsed?.error || '';
+            reject(err);
           }
         });
       });
@@ -423,7 +426,9 @@ function registerIpcHandlers({ dbPath, readAppSettings, writeAppSettings }) {
           return httpsDownloadToFile(res.headers.location, headers, destFile).then(resolve, reject);
         }
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          return reject(new Error(`Download failed with HTTP ${res.statusCode}`));
+          const err = new Error(`Download failed with HTTP ${res.statusCode}`);
+          err.statusCode = res.statusCode;
+          return reject(err);
         }
         const out = fs.createWriteStream(destFile);
         res.pipe(out);
@@ -435,20 +440,29 @@ function registerIpcHandlers({ dbPath, readAppSettings, writeAppSettings }) {
     });
   }
 
-  async function getValidGdriveToken() {
+  function clearGdriveTokens() {
+    const cur = readAppSettings();
+    writeAppSettings({
+      ...cur,
+      gdrive_tokens: null,
+    });
+  }
+
+  async function getValidGdriveToken(forceRefresh = false) {
     const s = readAppSettings();
     const tokens = s.gdrive_tokens;
-    const clientId = s.gdrive_client_id;
-    const clientSecret = s.gdrive_client_secret;
+    const clientId = (s.gdrive_client_id || '').trim();
+    const clientSecret = (s.gdrive_client_secret || '').trim();
     if (!tokens?.refresh_token && !tokens?.access_token) {
-      throw new Error('Google Drive is not connected. Please connect first.');
+      throw new Error('Google Drive कनेक्ट नहीं है। कृपया "Connect Google Drive" पर क्लिक करके लॉगिन करें।');
     }
     const now = Date.now();
-    if (tokens.access_token && tokens.expiry_date && now < tokens.expiry_date - 60000) {
+    if (!forceRefresh && tokens.access_token && tokens.expiry_date && now < tokens.expiry_date - 60000) {
       return tokens.access_token;
     }
     if (!tokens.refresh_token || !clientId || !clientSecret) {
-      throw new Error('Session expired. Please reconnect Google Drive.');
+      clearGdriveTokens();
+      throw new Error('Google Drive सत्र समाप्त हो गया है। कृपया "Connect Google Drive" पर क्लिक करके फिर से लॉगिन करें।');
     }
     const form = new URLSearchParams({
       client_id: clientId,
@@ -456,20 +470,44 @@ function registerIpcHandlers({ dbPath, readAppSettings, writeAppSettings }) {
       refresh_token: tokens.refresh_token,
       grant_type: 'refresh_token',
     }).toString();
-    const refreshed = await httpsJson('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Content-Length': Buffer.byteLength(form),
-      },
-    }, form);
-    const updatedTokens = {
-      ...tokens,
-      access_token: refreshed.access_token,
-      expiry_date: Date.now() + (Number(refreshed.expires_in || 3600) * 1000),
-    };
-    writeAppSettings({ ...s, gdrive_tokens: updatedTokens });
-    return updatedTokens.access_token;
+    try {
+      const refreshed = await httpsJson('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(form),
+        },
+      }, form);
+      const latest = readAppSettings();
+      const updatedTokens = {
+        ...(latest.gdrive_tokens || tokens),
+        access_token: refreshed.access_token,
+        refresh_token: refreshed.refresh_token || tokens.refresh_token,
+        expiry_date: Date.now() + (Number(refreshed.expires_in || 3600) * 1000),
+      };
+      writeAppSettings({ ...latest, gdrive_tokens: updatedTokens });
+      return updatedTokens.access_token;
+    } catch (err) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (err?.oauthError === 'invalid_grant' || err?.statusCode === 400 || err?.statusCode === 401 || msg.includes('expired') || msg.includes('revoked')) {
+        clearGdriveTokens();
+        throw new Error('Google Drive टोकन एक्सपायर या रद्द हो गया है। कृपया नीचे "Connect Google Drive" पर क्लिक करके फिर से लॉगिन करें। (स्थायी समाधान के लिए Google Cloud में OAuth App को "Publish App" / Production में कर दें)');
+      }
+      throw err;
+    }
+  }
+
+  async function withValidGdriveToken(taskFn) {
+    const token = await getValidGdriveToken(false);
+    try {
+      return await taskFn(token);
+    } catch (err) {
+      if (err?.statusCode === 401) {
+        const freshToken = await getValidGdriveToken(true);
+        return await taskFn(freshToken);
+      }
+      throw err;
+    }
   }
 
   async function ensureGdriveBackupFolder(accessToken) {
@@ -620,47 +658,52 @@ function registerIpcHandlers({ dbPath, readAppSettings, writeAppSettings }) {
   });
 
   ipcMain.handle('gdrive:upload-backup', async () => {
-    const accessToken = await getValidGdriveToken();
-    const folderId = await ensureGdriveBackupFolder(accessToken);
-
     try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch {}
     const stamp = new Date().toISOString().replace(/[T:]/g, '-').slice(0, 19);
     const fileName = `mobileshop_backup_${stamp}.db`;
     const dbBuffer = fs.readFileSync(dbPath);
 
-    const boundary = '----MobileShopPOSBoundary' + Date.now();
-    const metadataPart = Buffer.from(
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
-      JSON.stringify({ name: fileName, parents: [folderId] }) +
-      `\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`
-    );
-    const endPart = Buffer.from(`\r\n--${boundary}--`);
-    const multipartBody = Buffer.concat([metadataPart, dbBuffer, endPart]);
+    const uploaded = await withValidGdriveToken(async (accessToken) => {
+      const folderId = await ensureGdriveBackupFolder(accessToken);
+      const boundary = '----MobileShopPOSBoundary' + Date.now();
+      const metadataPart = Buffer.from(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n` +
+        JSON.stringify({ name: fileName, parents: [folderId] }) +
+        `\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`
+      );
+      const endPart = Buffer.from(`\r\n--${boundary}--`);
+      const multipartBody = Buffer.concat([metadataPart, dbBuffer, endPart]);
 
-    const uploaded = await new Promise((resolve, reject) => {
-      const req = https.request({
-        hostname: 'www.googleapis.com',
-        path: '/upload/drive/v3/files?uploadType=multipart&fields=id,name,createdTime,size',
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': `multipart/related; boundary=${boundary}`,
-          'Content-Length': multipartBody.length,
-        },
-      }, (res) => {
-        const chunks = [];
-        res.on('data', (d) => chunks.push(d));
-        res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8');
-          let parsed = null;
-          try { parsed = JSON.parse(raw); } catch { parsed = { raw }; }
-          if (res.statusCode >= 200 && res.statusCode < 300) resolve(parsed);
-          else reject(new Error(parsed?.error?.message || `Upload failed (${res.statusCode})`));
+      return new Promise((resolve, reject) => {
+        const req = https.request({
+          hostname: 'www.googleapis.com',
+          path: '/upload/drive/v3/files?uploadType=multipart&fields=id,name,createdTime,size',
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': `multipart/related; boundary=${boundary}`,
+            'Content-Length': multipartBody.length,
+          },
+        }, (res) => {
+          const chunks = [];
+          res.on('data', (d) => chunks.push(d));
+          res.on('end', () => {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            let parsed = null;
+            try { parsed = JSON.parse(raw); } catch { parsed = { raw }; }
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              resolve(parsed);
+            } else {
+              const err = new Error(parsed?.error?.message || `Upload failed (${res.statusCode})`);
+              err.statusCode = res.statusCode;
+              reject(err);
+            }
+          });
         });
+        req.on('error', reject);
+        req.write(multipartBody);
+        req.end();
       });
-      req.on('error', reject);
-      req.write(multipartBody);
-      req.end();
     });
 
     const syncTime = new Date().toLocaleString('en-IN');
@@ -671,25 +714,27 @@ function registerIpcHandlers({ dbPath, readAppSettings, writeAppSettings }) {
   });
 
   ipcMain.handle('gdrive:list-backups', async () => {
-    const accessToken = await getValidGdriveToken();
-    const folderId = await ensureGdriveBackupFolder(accessToken);
-    const q = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
-    const list = await httpsJson(
-      `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime desc&pageSize=15&fields=files(id,name,createdTime,size)`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-    return list.files || [];
+    return withValidGdriveToken(async (accessToken) => {
+      const folderId = await ensureGdriveBackupFolder(accessToken);
+      const q = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
+      const list = await httpsJson(
+        `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime desc&pageSize=15&fields=files(id,name,createdTime,size)`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      return list.files || [];
+    });
   });
 
   ipcMain.handle('gdrive:restore-backup', async (_e, fileId) => {
     if (!fileId) throw new Error('Backup file ID is required.');
-    const accessToken = await getValidGdriveToken();
     const tmpFile = path.join(app.getPath('temp'), `restore_mobileshop_${Date.now()}.db`);
-    await httpsDownloadToFile(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
-      { Authorization: `Bearer ${accessToken}` },
-      tmpFile
-    );
+    await withValidGdriveToken(async (accessToken) => {
+      await httpsDownloadToFile(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+        { Authorization: `Bearer ${accessToken}` },
+        tmpFile
+      );
+    });
     replaceDbAndRelaunch(tmpFile);
     return { success: true };
   });

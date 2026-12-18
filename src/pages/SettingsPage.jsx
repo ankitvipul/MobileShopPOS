@@ -168,7 +168,7 @@ function ShopProfileTab({ showToast }) {
             <input
               type="text"
               value={profile.gst_no}
-              onChange={(e) => setProfile({ ...profile, shop_no: e.target.value, gst_no: e.target.value })}
+              onChange={(e) => setProfile({ ...profile, gst_no: e.target.value })}
               placeholder="e.g. 27ABCDE1234F1Z5"
               className="input-field text-sm font-mono"
             />
@@ -239,6 +239,7 @@ function BackupTab({ showToast }) {
   const [clientSecretInput, setClientSecretInput] = useState('');
   const [showGuide, setShowGuide] = useState(false);
   const [gdriveBusy, setGdriveBusy] = useState(false);
+  const [gdriveError, setGdriveError] = useState('');
   const [driveFiles, setDriveFiles] = useState([]);
 
   const loadGdriveStatus = useCallback(async () => {
@@ -247,6 +248,7 @@ function BackupTab({ showToast }) {
       const st = await window.electronAPI.gdrive.getStatus();
       setGdriveStatus(st);
       if (st.clientId) setClientIdInput(st.clientId);
+      if (st.connected) setGdriveError('');
     } catch (e) {}
   }, []);
 
@@ -287,7 +289,8 @@ function BackupTab({ showToast }) {
       if (result?.success) {
         const now = new Date().toLocaleString('en-IN');
         setLastBackupDate(now);
-        showToast(`Backup successful: ${result.filename || 'mobileshop.db'}`);
+        const savedName = result.path ? result.path.split(/[\\/]/).pop() : (result.filename || 'mobileshop.db');
+        showToast(`Backup successful: ${savedName}`);
       } else {
         showToast('Backup failed: ' + (result?.error || 'Unknown error'), 'error');
       }
@@ -331,6 +334,7 @@ function BackupTab({ showToast }) {
 
   const handleConnectGdrive = async () => {
     setGdriveBusy(true);
+    setGdriveError('');
     try {
       const res = await window.electronAPI.gdrive.connect();
       if (res?.success) {
@@ -338,6 +342,7 @@ function BackupTab({ showToast }) {
         showToast(`Connected to Google Drive${res.email ? ` (${res.email})` : ''}!`);
       }
     } catch (err) {
+      setGdriveError(err.message);
       showToast('Google Drive connect error: ' + err.message, 'error');
     } finally {
       setGdriveBusy(false);
@@ -348,12 +353,14 @@ function BackupTab({ showToast }) {
     if (!window.confirm('Disconnect Google Drive account?')) return;
     await window.electronAPI.gdrive.disconnect();
     setDriveFiles([]);
+    setGdriveError('');
     await loadGdriveStatus();
     showToast('Google Drive disconnected');
   };
 
   const handleUploadToDrive = async () => {
     setGdriveBusy(true);
+    setGdriveError('');
     try {
       const res = await window.electronAPI.gdrive.uploadBackup();
       if (res?.success) {
@@ -363,6 +370,8 @@ function BackupTab({ showToast }) {
         setDriveFiles(list || []);
       }
     } catch (err) {
+      setGdriveError(err.message);
+      await loadGdriveStatus();
       showToast('Upload error: ' + err.message, 'error');
     } finally {
       setGdriveBusy(false);
@@ -371,6 +380,7 @@ function BackupTab({ showToast }) {
 
   const handleListDriveBackups = async () => {
     setGdriveBusy(true);
+    setGdriveError('');
     try {
       const list = await window.electronAPI.gdrive.listBackups();
       setDriveFiles(list || []);
@@ -378,6 +388,8 @@ function BackupTab({ showToast }) {
         showToast('No backups found in MobileShopPOS_Backups on Drive', 'error');
       }
     } catch (err) {
+      setGdriveError(err.message);
+      await loadGdriveStatus();
       showToast('Failed to list backups: ' + err.message, 'error');
     } finally {
       setGdriveBusy(false);
@@ -389,9 +401,12 @@ function BackupTab({ showToast }) {
       return;
     }
     setGdriveBusy(true);
+    setGdriveError('');
     try {
       await window.electronAPI.gdrive.restoreBackup(file.id);
     } catch (err) {
+      setGdriveError(err.message);
+      await loadGdriveStatus();
       showToast('Drive restore failed: ' + err.message, 'error');
       setGdriveBusy(false);
     }
@@ -508,7 +523,28 @@ function BackupTab({ showToast }) {
               <li><strong>OAuth consent screen</strong> में External चुनें, App Name डालें, और <strong>Test users</strong> में अपनी वही Gmail ID जोड़ें।</li>
               <li><strong>Credentials &gt; Create Credentials &gt; OAuth client ID</strong> में Application type = <strong>Desktop app</strong> चुनें।</li>
               <li>मिले हुए <strong>Client ID</strong> और <strong>Client Secret</strong> को नीचे पेस्ट करके <strong>Save Keys</strong> दबाएं, फिर <strong>Connect Google Drive</strong> पर क्लिक करें।</li>
+              <li><strong>जरूरी (7-दिन एक्सपायरी रोकने के लिए):</strong> OAuth consent screen &gt; Publishing status में जाकर <strong>PUBLISH APP</strong> दबाकर उसे <em>In Production</em> कर दें, वरना Google हर 7 दिन में टोकन एक्सपायर कर देगा।</li>
             </ol>
+          </div>
+        )}
+
+        {gdriveError && (
+          <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span>{gdriveError}</span>
+            </div>
+            {gdriveStatus.configured && !gdriveStatus.connected && (
+              <button
+                type="button"
+                onClick={handleConnectGdrive}
+                disabled={gdriveBusy}
+                className="btn-primary py-1 px-3 text-xs"
+              >
+                <Cloud size={13} />
+                Reconnect Google Drive
+              </button>
+            )}
           </div>
         )}
 
@@ -526,12 +562,14 @@ function BackupTab({ showToast }) {
               />
             </div>
             <div>
-              <label className="text-[11px] text-shop-muted block mb-1">Google OAuth Client Secret</label>
+              <label className="text-[11px] text-shop-muted block mb-1">
+                Google OAuth Client Secret {gdriveStatus.configured && '(पहले से सेव है ✓)'}
+              </label>
               <input
                 type="password"
                 value={clientSecretInput}
                 onChange={(e) => setClientSecretInput(e.target.value)}
-                placeholder="GOCSPX-..."
+                placeholder={gdriveStatus.configured ? '•••••••• (बदलने के लिए नया डालें)' : 'GOCSPX-...'}
                 className="input-field text-xs font-mono"
               />
             </div>

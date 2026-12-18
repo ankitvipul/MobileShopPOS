@@ -47,10 +47,27 @@ const EMPTY_EDIT = {
   parts_used: '',
   parts_cost: '',
   labour_charge: '',
-  final_amount_paid: '',
+  final_paid: '',
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+function parseJobAccessories(job) {
+  const raw = job?.accessories_received ?? job?.accessories ?? '[]';
+  let list = [];
+  let other = job?.accessories_other || '';
+  try {
+    const parsed = Array.isArray(raw) ? raw : JSON.parse(raw || '[]');
+    if (Array.isArray(parsed)) {
+      list = parsed.filter((x) => !String(x).startsWith('Other: '));
+      if (!other) {
+        const otherEntry = parsed.find((x) => String(x).startsWith('Other: '));
+        if (otherEntry) other = String(otherEntry).slice(7);
+      }
+    }
+  } catch {}
+  return { list, other };
+}
+
 function fmt(n) {
   const v = parseFloat(n) || 0;
   return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -73,7 +90,7 @@ function StatusBadge({ status }) {
 // ─── Print Job Card (hidden, only visible during print) ───────────────────────
 function PrintJobCard({ job, ref: _ }) {
   if (!job) return null;
-  const accessories = Array.isArray(job.accessories) ? job.accessories : (typeof job.accessories === 'string' ? JSON.parse(job.accessories || '[]') : []);
+  const { list: accessories, other: accessoriesOther } = parseJobAccessories(job);
   return (
     <div id="print-job-card" className="hidden print:block p-6 text-black font-sans text-sm max-w-sm mx-auto">
       {/* Shop Header */}
@@ -108,7 +125,7 @@ function PrintJobCard({ job, ref: _ }) {
             </div>
           ))}
         </div>
-        {job.accessories_other && <p className="mt-1">Other: {job.accessories_other}</p>}
+        {accessoriesOther && <p className="mt-1">Other: {accessoriesOther}</p>}
       </div>
       <div className="flex justify-between text-xs mb-3 border-t border-gray-400 pt-2">
         <span className="font-semibold">Estimated Cost:</span>
@@ -169,12 +186,12 @@ function NewRepairModal({ onClose, onSave }) {
   const searchCustomer = async (phone) => {
     if (phone.length < 3) { setCustomerSuggestions([]); setShowSuggestions(false); return; }
     try {
-      const results = await window.electronAPI.db.all(
+      const results = await window.electronAPI.db.query(
         "SELECT id, name, phone FROM customers WHERE phone LIKE ? OR name LIKE ? LIMIT 8",
         [`%${phone}%`, `%${phone}%`]
       );
-      setCustomerSuggestions(results);
-      setShowSuggestions(results.length > 0);
+      setCustomerSuggestions(results || []);
+      setShowSuggestions((results || []).length > 0);
     } catch { setCustomerSuggestions([]); }
   };
 
@@ -222,18 +239,21 @@ function NewRepairModal({ onClose, onSave }) {
           customerId = res.lastInsertRowid;
         }
       }
+      const accessoriesPayload = form.accessories_other.trim()
+        ? [...form.accessories, `Other: ${form.accessories_other.trim()}`]
+        : form.accessories;
       await window.electronAPI.db.run(
         `INSERT INTO repair_jobs (
           job_no, customer_id, customer_name, customer_phone,
           device_brand, device_model, device_imei, device_color,
-          problem_description, unlock_code, accessories, accessories_other,
+          problem_description, unlock_code, accessories_received,
           estimated_cost, advance_paid, technician_name, status, created_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'received',datetime('now'))`,
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'received',datetime('now','localtime'))`,
         [
           form.job_no, customerId, form.customer_name, form.customer_phone,
           form.device_brand, form.device_model, form.device_imei, form.device_color,
           form.problem_description, form.unlock_code,
-          JSON.stringify(form.accessories), form.accessories_other,
+          JSON.stringify(accessoriesPayload),
           parseFloat(form.estimated_cost) || 0,
           parseFloat(form.advance_paid) || 0,
           form.technician_name,
@@ -444,7 +464,7 @@ function ViewEditModal({ job: initialJob, onClose, onUpdate }) {
     parts_used: initialJob.parts_used || '',
     parts_cost: initialJob.parts_cost || '',
     labour_charge: initialJob.labour_charge || '',
-    final_amount_paid: initialJob.final_amount_paid || '',
+    final_paid: initialJob.final_paid ?? initialJob.final_amount_paid ?? '',
     technician_name: initialJob.technician_name || '',
     estimated_cost: initialJob.estimated_cost || '',
   });
@@ -509,9 +529,7 @@ function ViewEditModal({ job: initialJob, onClose, onUpdate }) {
     }
   };
 
-  const accessories = (() => {
-    try { return JSON.parse(job.accessories || '[]'); } catch { return []; }
-  })();
+  const { list: accessories, other: accessoriesOther } = parseJobAccessories(job);
 
   const totalCharge = (parseFloat(editForm.parts_cost) || 0) + (parseFloat(editForm.labour_charge) || 0);
 
@@ -522,14 +540,14 @@ function ViewEditModal({ job: initialJob, onClose, onUpdate }) {
       await window.electronAPI.db.run(
         `UPDATE repair_jobs SET
           status=?, repair_notes=?, parts_used=?, parts_cost=?, labour_charge=?,
-          final_amount_paid=?, technician_name=?, estimated_cost=?,
-          total_charge=?, updated_at=datetime('now')
-          ${isDelivered ? ", delivered_date=datetime('now')" : ''}
+          final_paid=?, technician_name=?, estimated_cost=?,
+          total_charge=?, updated_at=datetime('now','localtime')
+          ${isDelivered ? ", delivered_date=datetime('now','localtime')" : ''}
         WHERE id=?`,
         [
           editForm.status, editForm.repair_notes, editForm.parts_used,
           parseFloat(editForm.parts_cost) || 0, parseFloat(editForm.labour_charge) || 0,
-          parseFloat(editForm.final_amount_paid) || 0,
+          parseFloat(editForm.final_paid) || 0,
           editForm.technician_name, parseFloat(editForm.estimated_cost) || 0,
           totalCharge, job.id
         ]
@@ -572,7 +590,7 @@ function ViewEditModal({ job: initialJob, onClose, onUpdate }) {
   return (
     <>
       {/* Hidden print card */}
-      <div id="print-job-card" className="hidden print:block p-6 text-black font-sans text-sm max-w-sm mx-auto">
+      <div id="print-job-card" className="hidden print:block print-area p-6 text-black font-sans text-sm max-w-sm mx-auto">
         <div className="text-center border-b-2 border-black pb-3 mb-3">
           <h1 className="text-xl font-bold uppercase tracking-wider">Mobile Shop</h1>
           <p className="text-xs">Repair & Retail | Ph: 9876543210</p>
@@ -695,7 +713,7 @@ function ViewEditModal({ job: initialJob, onClose, onUpdate }) {
                   </span>
                 ))}
               </div>
-              {job.accessories_other && <p className="text-xs text-shop-muted mt-2">Other: {job.accessories_other}</p>}
+              {accessoriesOther && <p className="text-xs text-shop-muted mt-2">Other: {accessoriesOther}</p>}
             </div>
 
             {/* Repair Notes */}
@@ -803,9 +821,9 @@ function ViewEditModal({ job: initialJob, onClose, onUpdate }) {
                 <label className="block text-xs text-shop-muted mb-1">Final Amount Paid (₹)</label>
                 {editMode
                   ? <input type="number" min="0" className="input-field w-full"
-                      value={editForm.final_amount_paid}
-                      onChange={e => setEditForm(f => ({ ...f, final_amount_paid: e.target.value }))} />
-                  : <p className="text-shop-text font-mono font-semibold">{fmt(job.final_amount_paid)}</p>}
+                      value={editForm.final_paid}
+                      onChange={e => setEditForm(f => ({ ...f, final_paid: e.target.value }))} />
+                  : <p className="text-shop-text font-mono font-semibold">{fmt(job.final_paid)}</p>}
               </div>
             </div>
 
@@ -867,8 +885,8 @@ export default function RepairsPage() {
         params.push(s, s, s, s, s);
       }
       query += ` ORDER BY created_at DESC`;
-      const rows = await window.electronAPI.db.all(query, params);
-      setJobs(rows);
+      const rows = await window.electronAPI.db.query(query, params);
+      setJobs(rows || []);
     } catch (err) {
       console.error('Error loading repair jobs:', err);
     } finally {

@@ -3,6 +3,7 @@ import { Cloud, RefreshCw, CheckCircle2, AlertTriangle, Save } from 'lucide-reac
 import {
   getSyncConfig,
   saveSyncConfig,
+  clearSyncConfig,
   testSupabaseConnection,
   syncNow,
   subscribeSyncStatus,
@@ -59,6 +60,21 @@ export default function SupabaseSyncCard({ showToast }) {
     }
   };
 
+  const handleClear = async () => {
+    setBusy(true);
+    try {
+      await clearSyncConfig();
+      setUrl('');
+      setAnonKey('');
+      setAutoSync(false);
+      showToast?.('Supabase sync settings cleared & disabled');
+    } catch (err) {
+      showToast?.('Clear failed: ' + err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="p-4 rounded-xl bg-slate-900/60 border border-primary-500/30 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -88,7 +104,7 @@ export default function SupabaseSyncCard({ showToast }) {
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://xyzcompany.supabase.co"
-            className="input w-full text-sm"
+            className="input-field text-sm font-mono"
           />
         </div>
         <div>
@@ -98,7 +114,7 @@ export default function SupabaseSyncCard({ showToast }) {
             value={anonKey}
             onChange={(e) => setAnonKey(e.target.value)}
             placeholder="eyJhbGciOiJIUzI1NiIs..."
-            className="input w-full text-sm"
+            className="input-field text-sm font-mono"
           />
         </div>
       </div>
@@ -108,13 +124,31 @@ export default function SupabaseSyncCard({ showToast }) {
           <input
             type="checkbox"
             checked={autoSync}
-            onChange={(e) => setAutoSync(e.target.checked)}
+            onChange={async (e) => {
+              const next = e.target.checked;
+              setAutoSync(next);
+              if (!next) {
+                try {
+                  await saveSyncConfig({ url, anonKey, autoSync: false });
+                } catch {}
+              }
+            }}
             className="rounded border-shop-border"
           />
           Auto-sync every 30 seconds when online
         </label>
 
         <div className="flex items-center gap-2">
+          {(url || anonKey || status.state === 'error') && (
+            <button
+              type="button"
+              onClick={handleClear}
+              disabled={busy}
+              className="btn-secondary text-xs px-3 py-1.5"
+            >
+              Clear
+            </button>
+          )}
           <button
             type="button"
             onClick={handleSaveAndTest}
