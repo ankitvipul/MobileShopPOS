@@ -8,6 +8,7 @@ import {
   Smartphone, Clock, CheckCircle, XCircle, PauseCircle, Trash2, X, FolderOpen
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { getLocalDateString } from '../utils/formatters';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -31,12 +32,12 @@ const fmtPct = (n) => `${(n || 0).toFixed(1)}%`;
 
 function getDateRange(preset) {
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
+  const today = getLocalDateString(now);
   if (preset === 'today') return { from: today, to: today };
   if (preset === 'week') {
     const d = new Date(now);
     d.setDate(d.getDate() - d.getDay());
-    return { from: d.toISOString().slice(0, 10), to: today };
+    return { from: getLocalDateString(d), to: today };
   }
   if (preset === 'month') {
     return { from: today.slice(0, 7) + '-01', to: today };
@@ -256,7 +257,7 @@ function SalesReport({ hasPermission }) {
     try {
       // 1. Revert sold IMEIs
       await window.electronAPI.db.run(
-        `UPDATE imei_inventory SET status = 'available', sold_invoice_id = NULL, sold_date = NULL WHERE sold_invoice_id = ?`,
+        `UPDATE imei_inventory SET status = 'available', sold_invoice_id = NULL, sold_date = NULL, updated_at = datetime('now','localtime') WHERE sold_invoice_id = ?`,
         [inv.id]
       );
       // 2. Revert accessory stock
@@ -267,7 +268,7 @@ function SalesReport({ hasPermission }) {
       if (items && items.length > 0) {
         for (const it of items) {
           await window.electronAPI.db.run(
-            `UPDATE products SET stock_qty = stock_qty + ? WHERE id = ?`,
+            `UPDATE products SET stock_qty = COALESCE(stock_qty, 0) + ?, updated_at = datetime('now','localtime') WHERE id = ?`,
             [it.quantity, it.product_id]
           );
         }

@@ -5,7 +5,7 @@ import {
   AlertTriangle, RefreshCw, Share2, FileText, Check, Phone,
   IndianRupee, X, Trash2
 } from 'lucide-react';
-import { formatCurrency, formatDate } from '../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../utils/formatters';
 
 export default function LedgerPage() {
   const [activeTab, setActiveTab] = useState('customers'); // 'customers' | 'distributors'
@@ -46,12 +46,12 @@ export default function LedgerPage() {
     payment_mode: 'cash',
     reference_no: '',
     notes: '',
-    payment_date: new Date().toISOString().slice(0, 10),
+    payment_date: getLocalDateString(),
   });
 
   const [newPurchaseBill, setNewPurchaseBill] = useState({
     invoice_no: '',
-    entry_date: new Date().toISOString().slice(0, 10),
+    entry_date: getLocalDateString(),
     total_amount: '',
     paid_amount: '',
     notes: '',
@@ -243,7 +243,7 @@ export default function LedgerPage() {
         payment_mode: 'cash',
         reference_no: '',
         notes: '',
-        payment_date: new Date().toISOString().slice(0, 10),
+        payment_date: getLocalDateString(),
       });
       loadParties();
       loadTransactions();
@@ -314,7 +314,7 @@ export default function LedgerPage() {
       setPurchaseBillModalOpen(false);
       setNewPurchaseBill({
         invoice_no: '',
-        entry_date: new Date().toISOString().slice(0, 10),
+        entry_date: getLocalDateString(),
         total_amount: '',
         paid_amount: '',
         notes: '',

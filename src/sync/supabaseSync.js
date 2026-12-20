@@ -272,6 +272,14 @@ async function resolveIdForUuid(db, table, uuid) {
   return row?.id ?? null;
 }
 
+function parseSyncMs(ts) {
+  if (!ts) return 0;
+  const s = String(ts).trim();
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s) ? s.replace(' ', 'T') : s;
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 export async function syncNow() {
   if (syncInProgress) {
     return { success: false, error: 'Sync already in progress.' };
@@ -298,10 +306,16 @@ export async function syncNow() {
     await ensureLocalUuids(db);
 
     const lastPullRow = await db.get("SELECT value FROM sync_meta WHERE key = 'last_pull_iso'");
+    const lastPushRow = await db.get("SELECT value FROM sync_meta WHERE key = 'last_push_local'");
     const lastPullIso = lastPullRow?.value || '1970-01-01T00:00:00.000Z';
+    const lastPushLocal = lastPushRow?.value || '';
+    const syncStartLocalRow = await db.get("SELECT datetime('now','localtime') as ts");
+    const syncStartLocal = syncStartLocalRow?.ts || '';
     const syncStartedIso = new Date().toISOString();
+    let maxPullIso = lastPullIso;
+    let maxPushIso = '';
 
-    // 1. Pull remote rows first so seeded records (admin/staff/suppliers) adopt server sync_uuids
+    // 1. Pull remote rows first so seeded records adopt server sync_uuids
     for (const t of SYNC_TABLES) {
       const remoteRows = await supabaseFetch(
         config.url,
@@ -312,12 +326,29 @@ export async function syncNow() {
       if (!Array.isArray(remoteRows) || remoteRows.length === 0) continue;
 
       for (const rr of remoteRows) {
-        let existing = await db.get(`SELECT id FROM ${t.name} WHERE sync_uuid = ?`, [rr.sync_uuid]);
+        if (rr.updated_at && rr.updated_at > maxPullIso) {
+          maxPullIso = rr.updated_at;
+        }
+
+        let existing = await db.get(`SELECT * FROM ${t.name} WHERE sync_uuid = ?`, [rr.sync_uuid]);
         if (!existing && t.naturalKey && rr[t.naturalKey]) {
           existing = await db.get(
-            `SELECT id FROM ${t.name} WHERE ${t.naturalKey} = ?`,
+            `SELECT * FROM ${t.name} WHERE ${t.naturalKey} = ?`,
             [rr[t.naturalKey]]
           );
+        }
+
+        if (existing) {
+          // Never overwrite local changes created during sync or newer unpushed local updates
+          const localMs = parseSyncMs(existing.updated_at);
+          const syncStartMs = parseSyncMs(syncStartLocal);
+          const lastPushMs = parseSyncMs(lastPushLocal);
+          const remoteMs = parseSyncMs(rr.updated_at);
+          const changedDuringSync = Boolean(localMs > 0 && syncStartMs > 0 && localMs >= syncStartMs);
+          const unpushedLocal = Boolean(localMs > 0 && lastPushMs > 0 && localMs >= lastPushMs);
+          if (changedDuringSync || ((unpushedLocal || !lastPushLocal) && localMs > 0 && localMs >= remoteMs)) {
+            continue;
+          }
         }
 
         const resolvedFks = {};
@@ -362,9 +393,11 @@ export async function syncNow() {
       }
     }
 
-    // 2. Push local rows -> Supabase
+    // 2. Push ONLY dirty/unsynced local rows -> Supabase (prevents touching unchanged rows & race overwrites)
     for (const t of SYNC_TABLES) {
-      const rows = await db.query(`SELECT * FROM ${t.name}`);
+      const rows = lastPushLocal
+        ? await db.query(`SELECT * FROM ${t.name} WHERE updated_at IS NULL OR updated_at >= ?`, [lastPushLocal])
+        : await db.query(`SELECT * FROM ${t.name}`);
       if (!rows || rows.length === 0) continue;
 
       const payload = [];
@@ -386,17 +419,26 @@ export async function syncNow() {
 
       for (let i = 0; i < payload.length; i += 100) {
         const chunk = payload.slice(i, i + 100);
-        await supabaseFetch(config.url, config.anonKey, `${t.name}?on_conflict=sync_uuid`, {
+        const resRows = await supabaseFetch(config.url, config.anonKey, `${t.name}?on_conflict=sync_uuid`, {
           method: 'POST',
-          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
           body: JSON.stringify(chunk),
         });
+        if (Array.isArray(resRows)) {
+          for (const sr of resRows) {
+            if (sr.updated_at && sr.updated_at > maxPushIso) {
+              maxPushIso = sr.updated_at;
+            }
+          }
+        }
         pushed += chunk.length;
       }
     }
 
-    // Push non-excluded settings
-    const allSettings = await db.query('SELECT key, value FROM settings');
+    // Push non-excluded settings only if dirty or initial sync
+    const allSettings = lastPushLocal
+      ? await db.query('SELECT key, value FROM settings WHERE updated_at IS NULL OR updated_at >= ?', [lastPushLocal])
+      : await db.query('SELECT key, value FROM settings');
     const settingsPayload = allSettings
       .filter((s) => !EXCLUDED_SETTINGS.has(s.key))
       .map((s) => ({ key: s.key, value: s.value ?? '' }));
@@ -425,9 +467,17 @@ export async function syncNow() {
       }
     }
 
+    // Advance cursors past both pulled & pushed server timestamps so our own push isn't echoed back
+    const candidates = [lastPullIso, maxPullIso, maxPushIso, syncStartedIso].filter(Boolean);
+    const nextPullIso = candidates.reduce((best, cur) => (parseSyncMs(cur) > parseSyncMs(best) ? cur : best), lastPullIso);
     await db.run("INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('last_pull_iso', ?)", [
-      syncStartedIso,
+      nextPullIso,
     ]);
+    if (syncStartLocal) {
+      await db.run("INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('last_push_local', ?)", [
+        syncStartLocal,
+      ]);
+    }
     const prettyTime = new Date().toLocaleString('en-IN');
     await window.electronAPI.settings.set('supabase_last_sync', prettyTime);
 

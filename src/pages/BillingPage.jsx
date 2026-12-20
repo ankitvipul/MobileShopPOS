@@ -6,7 +6,7 @@ import {
   Receipt, ArrowRight, DollarSign, Calculator, HelpCircle,
   FileText, FolderOpen
 } from 'lucide-react';
-import { formatCurrency, formatDate } from '../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../utils/formatters';
 import {
   INDIAN_STATES,
   getStateFromGSTIN,
@@ -88,7 +88,7 @@ export default function BillingPage() {
   // ─── Cart & Items State ───────────────────────────────────────────────────
   const [cartItems, setCartItems] = useState([]);
   const [invoiceNo, setInvoiceNo] = useState('INV-0001');
-  const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState(() => getLocalDateString());
 
   // ─── Search & Smart IMEI Auto-Suggest ──────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState('');
@@ -220,6 +220,48 @@ export default function BillingPage() {
   };
 
   // ─── 4. Smart IMEI & Product Auto-Suggest Search ──────────────────────────
+  const queryInventoryItems = useCallback(async (rawQuery) => {
+    const query = rawQuery.trim();
+    if (!query || query.length < 2 || !window.electronAPI?.db) return [];
+    const q = `%${query}%`;
+    const handsets = await window.electronAPI.db.query(
+      `SELECT 
+        id, brand, model, ram, storage, color, 
+        imei1, imei2, selling_price, gst_percent, hsn_code,
+        'imei' as item_type, status
+       FROM imei_inventory
+       WHERE status = 'available'
+         AND (
+           imei1 LIKE ? 
+           OR (imei2 IS NOT NULL AND imei2 LIKE ?) 
+           OR model LIKE ? 
+           OR brand LIKE ?
+           OR (brand || ' ' || model) LIKE ?
+         )
+       ORDER BY created_at DESC LIMIT 12`,
+      [q, q, q, q, q]
+    );
+
+    const products = await window.electronAPI.db.query(
+      `SELECT 
+        id, name, brand, category, barcode, 
+        selling_price, stock_qty, gst_percent, hsn_code,
+        'product' as item_type
+       FROM products
+       WHERE (
+         name LIKE ?
+         OR barcode LIKE ?
+         OR brand LIKE ?
+         OR (COALESCE(brand, '') || ' ' || name) LIKE ?
+       )
+         AND COALESCE(stock_qty, 0) > 0
+       ORDER BY id DESC LIMIT 12`,
+      [q, q, q, q]
+    );
+
+    return [...(handsets || []), ...(products || [])];
+  }, []);
+
   useEffect(() => {
     const query = searchQuery.trim();
     if (!query || query.length < 2 || !window.electronAPI?.db) {
@@ -231,45 +273,7 @@ export default function BillingPage() {
     const timer = setTimeout(async () => {
       setSearchLoading(true);
       try {
-        const q = `%${query}%`;
-        // Search available handsets from imei_inventory (by full IMEI, last digits, brand, or model)
-        const handsets = await window.electronAPI.db.query(
-          `SELECT 
-            id, brand, model, ram, storage, color, 
-            imei1, imei2, selling_price, gst_percent, hsn_code,
-            'imei' as item_type, status
-           FROM imei_inventory
-           WHERE status = 'available'
-             AND (
-               imei1 LIKE ? 
-               OR (imei2 IS NOT NULL AND imei2 LIKE ?) 
-               OR model LIKE ? 
-               OR brand LIKE ?
-               OR (brand || ' ' || model) LIKE ?
-             )
-           ORDER BY created_at DESC LIMIT 12`,
-          [q, q, q, q, q]
-        );
-
-        // Search accessories / keypad phones / products
-        const products = await window.electronAPI.db.query(
-          `SELECT 
-            id, name, brand, category, barcode, 
-            selling_price, stock_qty, gst_percent, hsn_code,
-            'product' as item_type
-           FROM products
-           WHERE (
-             name LIKE ?
-             OR barcode LIKE ?
-             OR brand LIKE ?
-             OR (COALESCE(brand, '') || ' ' || name) LIKE ?
-           )
-             AND stock_qty > 0
-           ORDER BY id DESC LIMIT 12`,
-          [q, q, q, q]
-        );
-
-        const combined = [...(handsets || []), ...(products || [])];
+        const combined = await queryInventoryItems(query);
         setSearchResults(combined);
         setSearchOpen(combined.length > 0);
       } catch (err) {
@@ -280,16 +284,23 @@ export default function BillingPage() {
     }, 180);
 
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, queryInventoryItems]);
 
   // Handle Barcode Scanner / Enter key in Item Search
-  const handleSearchKeyDown = (e) => {
+  const handleSearchKeyDown = async (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      // If exactly 1 result or exact IMEI scanned
-      if (searchResults.length > 0) {
-        addItemToCart(searchResults[0]);
+      const trimmed = searchQuery.trim();
+      let results = searchResults;
+      if (trimmed.length >= 2) {
+        try {
+          results = await queryInventoryItems(trimmed);
+        } catch {}
+      }
+      if (results.length > 0) {
+        addItemToCart(results[0]);
         setSearchQuery('');
+        setSearchResults([]);
         setSearchOpen(false);
       }
     }
@@ -656,16 +667,18 @@ export default function BillingPage() {
         if (markAsSold && item.itemType === 'imei' && item.imeiId) {
           await window.electronAPI.db.run(
             `UPDATE imei_inventory 
-             SET status = 'sold', sold_invoice_id = ?, sold_date = date('now','localtime') 
+             SET status = 'sold', sold_invoice_id = ?, sold_date = ?, updated_at = datetime('now','localtime') 
              WHERE id = ?`,
-            [invoiceId, item.imeiId]
+            [invoiceId, invoiceDate, item.imeiId]
           );
         }
 
         // Decrement Product stock if markAsSold enabled
         if (markAsSold && item.itemType === 'product' && item.productId) {
           await window.electronAPI.db.run(
-            `UPDATE products SET stock_qty = MAX(0, stock_qty - ?) WHERE id = ?`,
+            `UPDATE products 
+             SET stock_qty = MAX(0, COALESCE(stock_qty, 0) - ?), updated_at = datetime('now','localtime') 
+             WHERE id = ?`,
             [item.qty, item.productId]
           );
         }
@@ -776,6 +789,8 @@ export default function BillingPage() {
     setCardRefNo('');
     setFinanceRefNo('');
     setPaymentMode('cash');
+    setMarkAsSold(true);
+    setInvoiceDate(getLocalDateString());
 
     // Fetch next invoice number
     if (window.electronAPI?.invoice?.getNextNumber) {

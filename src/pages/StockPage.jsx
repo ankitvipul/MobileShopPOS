@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import HybridImeiInput from '../components/HybridImeiInput';
 import { validateIMEI, generateAccessoryBarcode } from '../utils/imeiValidator';
-import { formatCurrency, formatDate } from '../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../utils/formatters';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -209,7 +209,7 @@ export default function StockPage() {
             }`}
           >
             <ShoppingBag size={15} />
-            Sold Items (बिके हुए फोन)
+            Sold Items (बिके हुए आइटम)
           </button>
         </div>
       </div>
@@ -259,7 +259,7 @@ function HandsetsTab({ isAdmin, showToast }) {
     selling_price: '',
     distributor_id: '',
     purchase_invoice_no: '',
-    purchase_date: new Date().toISOString().slice(0, 10),
+    purchase_date: getLocalDateString(),
     notes: '',
     status: 'available',
     source_type: 'new',
@@ -368,7 +368,7 @@ function HandsetsTab({ isAdmin, showToast }) {
       selling_price: '',
       distributor_id: distributors[0]?.id || '',
       purchase_invoice_no: '',
-      purchase_date: new Date().toISOString().slice(0, 10),
+      purchase_date: getLocalDateString(),
       notes: '',
       status: 'available',
       source_type: 'new',
@@ -395,7 +395,7 @@ function HandsetsTab({ isAdmin, showToast }) {
       selling_price: item.selling_price || '',
       distributor_id: item.distributor_id || '',
       purchase_invoice_no: item.purchase_invoice_no || '',
-      purchase_date: item.purchase_date || new Date().toISOString().slice(0, 10),
+      purchase_date: item.purchase_date || getLocalDateString(),
       notes: item.notes || '',
       status: item.status || 'available',
       source_type: item.source_type || 'new',
@@ -485,7 +485,7 @@ function HandsetsTab({ isAdmin, showToast }) {
             imei1=?, imei2=?, hsn_code=?, gst_percent=?, 
             purchase_rate=?, selling_price=?, status=?, 
             distributor_id=?, purchase_invoice_no=?, purchase_date=?, 
-            notes=?, condition=?
+            notes=?, condition=?, updated_at=datetime('now','localtime')
            WHERE id=?`,
           [
             formData.brand.trim(),
@@ -2412,6 +2412,7 @@ function SoldItemsTab({ isAdmin, showToast }) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('all'); // 'all' | 'today' | 'month'
+  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'imei' | 'product'
 
   // Modal State for Admin Edit / Revert / Delete
   const [revertItem, setRevertItem] = useState(null);
@@ -2431,45 +2432,121 @@ function SoldItemsTab({ isAdmin, showToast }) {
     if (!window.electronAPI?.db) return;
     setLoading(true);
     try {
-      let sql = `
-        SELECT 
-          i.id, i.brand, i.model, i.ram, i.storage, i.color,
-          i.imei1, i.imei2, i.purchase_rate, i.selling_price, i.status,
-          i.source_type, i.condition, i.sold_date, i.sold_invoice_id, i.notes,
-          si.invoice_no, si.invoice_date, si.customer_name, si.customer_phone,
-          si.payment_mode, si.total_amount as invoice_total
-        FROM imei_inventory i
-        LEFT JOIN sales_invoices si ON i.sold_invoice_id = si.id
-        WHERE i.status = 'sold'
-      `;
-      const params = [];
+      const q = search.trim() ? `%${search.trim()}%` : null;
+      let imeiRows = [];
+      let prodRows = [];
 
-      if (dateFilter === 'today') {
-        sql += ` AND (i.sold_date = date('now','localtime') OR si.invoice_date = date('now','localtime'))`;
-      } else if (dateFilter === 'month') {
-        sql += ` AND (strftime('%Y-%m', i.sold_date) = strftime('%Y-%m', 'now','localtime') OR strftime('%Y-%m', si.invoice_date) = strftime('%Y-%m', 'now','localtime'))`;
+      if (typeFilter === 'all' || typeFilter === 'imei') {
+        let sql = `
+          SELECT 
+            i.id, i.brand, i.model, i.ram, i.storage, i.color,
+            i.imei1, i.imei2, i.purchase_rate, i.selling_price, i.status,
+            i.source_type, i.condition, i.sold_date, i.sold_invoice_id, i.notes,
+            i.created_at,
+            si.invoice_no, si.invoice_date, si.customer_name, si.customer_phone,
+            si.payment_mode, si.total_amount as invoice_total
+          FROM imei_inventory i
+          LEFT JOIN sales_invoices si ON i.sold_invoice_id = si.id
+          WHERE i.status = 'sold'
+            AND (si.is_cancelled IS NULL OR si.is_cancelled = 0)
+        `;
+        const params = [];
+
+        if (dateFilter === 'today') {
+          sql += ` AND (
+            substr(COALESCE(NULLIF(i.sold_date, ''), ''), 1, 10) = date('now','localtime')
+            OR substr(COALESCE(NULLIF(si.invoice_date, ''), ''), 1, 10) = date('now','localtime')
+          )`;
+        } else if (dateFilter === 'month') {
+          sql += ` AND (
+            substr(COALESCE(NULLIF(i.sold_date, ''), ''), 1, 7) = strftime('%Y-%m', 'now','localtime')
+            OR substr(COALESCE(NULLIF(si.invoice_date, ''), ''), 1, 7) = strftime('%Y-%m', 'now','localtime')
+          )`;
+        }
+
+        if (q) {
+          sql += ` AND (
+            i.brand LIKE ? OR i.model LIKE ? OR i.imei1 LIKE ? OR i.imei2 LIKE ? 
+            OR i.color LIKE ? OR i.storage LIKE ?
+            OR si.customer_name LIKE ? OR si.customer_phone LIKE ? OR si.invoice_no LIKE ?
+          )`;
+          params.push(q, q, q, q, q, q, q, q, q);
+        }
+
+        sql += ' ORDER BY COALESCE(NULLIF(i.sold_date, \'\'), si.invoice_date, i.created_at) DESC, i.id DESC LIMIT 150';
+        const rows = await window.electronAPI.db.query(sql, params);
+        imeiRows = (rows || []).map((r) => ({
+          ...r,
+          rowType: 'imei',
+          rowKey: `imei-${r.id}`,
+          displayDate: (r.sold_date || r.invoice_date || r.created_at || '').slice(0, 10),
+          salePrice: Number(r.selling_price) || 0,
+          costTotal: Number(r.purchase_rate) || 0,
+        }));
       }
 
-      if (search.trim()) {
-        const q = `%${search.trim()}%`;
-        sql += ` AND (
-          i.brand LIKE ? OR i.model LIKE ? OR i.imei1 LIKE ? OR i.imei2 LIKE ? 
-          OR i.color LIKE ? OR i.storage LIKE ?
-          OR si.customer_name LIKE ? OR si.customer_phone LIKE ? OR si.invoice_no LIKE ?
-        )`;
-        params.push(q, q, q, q, q, q, q, q, q);
+      if (typeFilter === 'all' || typeFilter === 'product') {
+        let pSql = `
+          SELECT
+            ii.id as item_row_id, ii.invoice_id, ii.product_id, ii.item_name,
+            ii.quantity, ii.unit_price, ii.total_price, ii.purchase_rate as item_cost,
+            p.brand, p.category, p.barcode, p.purchase_rate as prod_cost,
+            si.invoice_no, si.invoice_date, si.customer_name, si.customer_phone,
+            si.payment_mode, si.created_at
+          FROM invoice_items ii
+          JOIN sales_invoices si ON ii.invoice_id = si.id
+          LEFT JOIN products p ON ii.product_id = p.id
+          WHERE ii.item_type = 'product'
+            AND si.is_cancelled = 0
+        `;
+        const pParams = [];
+
+        if (dateFilter === 'today') {
+          pSql += ` AND substr(COALESCE(NULLIF(si.invoice_date, ''), si.created_at), 1, 10) = date('now','localtime')`;
+        } else if (dateFilter === 'month') {
+          pSql += ` AND substr(COALESCE(NULLIF(si.invoice_date, ''), si.created_at), 1, 7) = strftime('%Y-%m', 'now','localtime')`;
+        }
+
+        if (q) {
+          pSql += ` AND (
+            ii.item_name LIKE ? OR p.brand LIKE ? OR p.category LIKE ? OR p.barcode LIKE ?
+            OR si.customer_name LIKE ? OR si.customer_phone LIKE ? OR si.invoice_no LIKE ?
+          )`;
+          pParams.push(q, q, q, q, q, q, q);
+        }
+
+        pSql += ' ORDER BY COALESCE(NULLIF(si.invoice_date, \'\'), si.created_at) DESC, ii.id DESC LIMIT 150';
+        const pRows = await window.electronAPI.db.query(pSql, pParams);
+        prodRows = (pRows || []).map((r) => {
+          const qty = Number(r.quantity) || 1;
+          const unitCost = Number(r.item_cost) || Number(r.prod_cost) || 0;
+          return {
+            ...r,
+            rowType: 'product',
+            rowKey: `prod-${r.item_row_id}`,
+            displayDate: (r.invoice_date || r.created_at || '').slice(0, 10),
+            salePrice: Number(r.total_price) || 0,
+            costTotal: unitCost * qty,
+          };
+        });
       }
 
-      sql += ' ORDER BY COALESCE(i.sold_date, si.invoice_date, i.created_at) DESC, i.id DESC LIMIT 150';
+      const merged = [...imeiRows, ...prodRows]
+        .sort((a, b) => {
+          const da = a.displayDate || '';
+          const db = b.displayDate || '';
+          if (db !== da) return db.localeCompare(da);
+          return (b.sold_invoice_id || b.invoice_id || b.id || 0) - (a.sold_invoice_id || a.invoice_id || a.id || 0);
+        })
+        .slice(0, 150);
 
-      const rows = await window.electronAPI.db.query(sql, params);
-      setSoldList(rows || []);
+      setSoldList(merged);
     } catch (err) {
-      showToast('Error loading sold phones: ' + err.message, 'error');
+      showToast('Error loading sold items: ' + err.message, 'error');
     } finally {
       setLoading(false);
     }
-  }, [search, dateFilter, showToast]);
+  }, [search, dateFilter, typeFilter, showToast]);
 
   useEffect(() => {
     loadSoldItems();
@@ -2481,7 +2558,7 @@ function SoldItemsTab({ isAdmin, showToast }) {
     try {
       await window.electronAPI.db.run(
         `UPDATE imei_inventory 
-         SET status = 'available', sold_invoice_id = NULL, sold_date = NULL 
+         SET status = 'available', sold_invoice_id = NULL, sold_date = NULL, updated_at = datetime('now','localtime') 
          WHERE id = ?`,
         [revertItem.id]
       );
@@ -2526,7 +2603,7 @@ function SoldItemsTab({ isAdmin, showToast }) {
     try {
       await window.electronAPI.db.run(
         `UPDATE imei_inventory 
-         SET brand=?, model=?, color=?, imei1=?, imei2=?, selling_price=?, notes=? 
+         SET brand=?, model=?, color=?, imei1=?, imei2=?, selling_price=?, notes=?, updated_at=datetime('now','localtime') 
          WHERE id=?`,
         [
           editFormData.brand.trim(),
@@ -2549,8 +2626,10 @@ function SoldItemsTab({ isAdmin, showToast }) {
 
   // Stats calculation
   const totalCount = soldList.length;
-  const totalRevenue = soldList.reduce((acc, item) => acc + (Number(item.selling_price) || 0), 0);
-  const totalCost = soldList.reduce((acc, item) => acc + (Number(item.purchase_rate) || 0), 0);
+  const smartphoneCount = soldList.filter((it) => it.rowType === 'imei').length;
+  const productUnits = soldList.filter((it) => it.rowType === 'product').reduce((acc, it) => acc + (Number(it.quantity) || 1), 0);
+  const totalRevenue = soldList.reduce((acc, item) => acc + (Number(item.salePrice) || 0), 0);
+  const totalCost = soldList.reduce((acc, item) => acc + (Number(item.costTotal) || 0), 0);
   const totalProfit = Math.max(0, totalRevenue - totalCost);
 
   return (
@@ -2562,8 +2641,9 @@ function SoldItemsTab({ isAdmin, showToast }) {
             <ShoppingBag size={22} />
           </div>
           <div>
-            <p className="text-xs text-shop-muted">Sold Handsets</p>
+            <p className="text-xs text-shop-muted">Sold Entries</p>
             <p className="text-xl font-bold text-shop-text">{totalCount}</p>
+            <p className="text-[10px] text-shop-muted">Phones: {smartphoneCount} | Acc/Keypad Qty: {productUnits}</p>
           </div>
         </div>
 
@@ -2595,21 +2675,21 @@ function SoldItemsTab({ isAdmin, showToast }) {
           </div>
           <div>
             <p className="text-xs text-shop-muted">Search Lookup</p>
-            <p className="text-xs font-semibold text-shop-text">Customer & IMEI</p>
+            <p className="text-xs font-semibold text-shop-text">Customer, IMEI &amp; Item</p>
           </div>
         </div>
       </div>
 
       {/* Search & Filter Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex flex-1 items-center gap-2">
-          <div className="relative flex-1 max-w-lg">
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap flex-1 items-center gap-2">
+          <div className="relative flex-1 min-w-[240px] max-w-md">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-shop-muted" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by Customer Name, Mobile Number, or IMEI..."
+              placeholder="Search Customer, Mobile, Product, Bill No, or IMEI..."
               className="input-field pl-9 text-sm w-full"
             />
             {search && (
@@ -2648,6 +2728,33 @@ function SoldItemsTab({ isAdmin, showToast }) {
               This Month
             </button>
           </div>
+
+          <div className="flex rounded-lg border border-shop-border bg-shop-card p-1 text-xs">
+            <button
+              onClick={() => setTypeFilter('all')}
+              className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                typeFilter === 'all' ? 'bg-amber-600 text-white' : 'text-shop-muted hover:text-shop-text'
+              }`}
+            >
+              All Items
+            </button>
+            <button
+              onClick={() => setTypeFilter('imei')}
+              className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                typeFilter === 'imei' ? 'bg-amber-600 text-white' : 'text-shop-muted hover:text-shop-text'
+              }`}
+            >
+              Smartphones
+            </button>
+            <button
+              onClick={() => setTypeFilter('product')}
+              className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                typeFilter === 'product' ? 'bg-amber-600 text-white' : 'text-shop-muted hover:text-shop-text'
+              }`}
+            >
+              Keypad &amp; Acc
+            </button>
+          </div>
         </div>
 
         <button onClick={loadSoldItems} className="btn-secondary text-xs flex items-center gap-1.5 self-end">
@@ -2656,14 +2763,14 @@ function SoldItemsTab({ isAdmin, showToast }) {
         </button>
       </div>
 
-      {/* Sold Phones Table */}
+      {/* Sold Items Table */}
       <div className="card p-0 overflow-hidden border border-shop-border">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-shop-card border-b border-shop-border text-shop-muted uppercase font-semibold text-[11px]">
               <tr>
-                <th className="px-4 py-3">Device & Variant</th>
-                <th className="px-4 py-3">IMEI 1 / IMEI 2</th>
+                <th className="px-4 py-3">Item / Device</th>
+                <th className="px-4 py-3">IMEI / Barcode</th>
                 <th className="px-4 py-3">Customer (खरीदार)</th>
                 <th className="px-4 py-3">Bill / Date</th>
                 <th className="px-4 py-3 text-right">Sold Price</th>
@@ -2676,57 +2783,81 @@ function SoldItemsTab({ isAdmin, showToast }) {
               {loading ? (
                 <tr>
                   <td colSpan={isAdmin ? 8 : 7} className="px-4 py-8 text-center text-shop-muted">
-                    Loading sold devices...
+                    Loading sold items...
                   </td>
                 </tr>
               ) : soldList.length === 0 ? (
                 <tr>
                   <td colSpan={isAdmin ? 8 : 7} className="px-4 py-8 text-center text-shop-muted">
-                    No sold phones found matching criteria.
+                    No sold items found matching criteria.
                   </td>
                 </tr>
               ) : (
                 soldList.map((item) => (
-                  <tr key={item.id} className="table-row-hover">
-                    {/* Device & Variant */}
+                  <tr key={item.rowKey} className="table-row-hover">
+                    {/* Item / Device */}
                     <td className="px-4 py-3 font-medium text-shop-text">
                       <div className="font-semibold text-sm">
-                        {item.brand} {item.model}
+                        {item.rowType === 'imei'
+                          ? `${item.brand} ${item.model}`
+                          : `${item.item_name}`}
                       </div>
-                      <div className="text-shop-muted text-[11px] flex items-center gap-1.5 mt-0.5">
-                        <span className="bg-shop-border/70 px-1.5 py-0.2 rounded font-mono text-shop-text">
-                          {item.ram && `${item.ram}/`}{item.storage || 'Standard'}
-                        </span>
-                        {item.color && <span>• {item.color}</span>}
-                        <span className={`badge text-[10px] ${
-                          item.source_type === 'second_hand'
-                            ? 'bg-purple-500/20 text-purple-300'
-                            : 'bg-blue-500/20 text-blue-300'
-                        }`}>
-                          {item.source_type === 'second_hand' ? '2nd Hand' : 'New'}
-                        </span>
-                      </div>
+                      {item.rowType === 'imei' ? (
+                        <div className="text-shop-muted text-[11px] flex items-center gap-1.5 mt-0.5">
+                          <span className="bg-shop-border/70 px-1.5 py-0.2 rounded font-mono text-shop-text">
+                            {item.ram && `${item.ram}/`}{item.storage || 'Standard'}
+                          </span>
+                          {item.color && <span>• {item.color}</span>}
+                          <span className={`badge text-[10px] ${
+                            item.source_type === 'second_hand'
+                              ? 'bg-purple-500/20 text-purple-300'
+                              : 'bg-blue-500/20 text-blue-300'
+                          }`}>
+                            {item.source_type === 'second_hand' ? '2nd Hand' : 'Smartphone'}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-shop-muted text-[11px] flex items-center gap-1.5 mt-0.5">
+                          <span className="bg-shop-border/70 px-1.5 py-0.2 rounded font-mono text-shop-text">
+                            Qty: {item.quantity || 1}
+                          </span>
+                          {item.brand && <span>• {item.brand}</span>}
+                          <span className={`badge text-[10px] ${
+                            item.category === 'Keypad Phones'
+                              ? 'bg-cyan-500/20 text-cyan-300'
+                              : 'bg-green-500/20 text-green-300'
+                          }`}>
+                            {item.category === 'Keypad Phones' ? 'Keypad Phone' : (item.category || 'Accessory')}
+                          </span>
+                        </div>
+                      )}
                     </td>
 
-                    {/* IMEI Numbers */}
+                    {/* IMEI / Barcode */}
                     <td className="px-4 py-3 font-mono">
-                      <div className="flex items-center gap-1 text-primary-300">
-                        <span>{item.imei1}</span>
-                        <button
-                          onClick={() => {
-                            navigator.clipboard.writeText(item.imei1);
-                            showToast('IMEI 1 copied');
-                          }}
-                          className="text-shop-muted hover:text-shop-text"
-                          title="Copy IMEI 1"
-                        >
-                          <Copy size={11} />
-                        </button>
-                      </div>
-                      {item.imei2 && (
-                        <div className="text-[11px] text-shop-muted mt-0.5">
-                          2: {item.imei2}
-                        </div>
+                      {item.rowType === 'imei' ? (
+                        <>
+                          <div className="flex items-center gap-1 text-primary-300">
+                            <span>{item.imei1}</span>
+                            <button
+                              onClick={() => {
+                                navigator.clipboard.writeText(item.imei1);
+                                showToast('IMEI 1 copied');
+                              }}
+                              className="text-shop-muted hover:text-shop-text"
+                              title="Copy IMEI 1"
+                            >
+                              <Copy size={11} />
+                            </button>
+                          </div>
+                          {item.imei2 && (
+                            <div className="text-[11px] text-shop-muted mt-0.5">
+                              2: {item.imei2}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-shop-muted text-[11px]">{item.barcode || '—'}</span>
                       )}
                     </td>
 
@@ -2756,20 +2887,20 @@ function SoldItemsTab({ isAdmin, showToast }) {
                         {item.invoice_no || 'Manual/Walk-in'}
                       </div>
                       <div className="text-[11px] text-shop-muted mt-0.5">
-                        {item.sold_date || item.invoice_date || '—'}
+                        {item.displayDate || '—'}
                       </div>
                     </td>
 
                     {/* Selling Price */}
                     <td className="px-4 py-3 text-right font-semibold text-green-400">
-                      {formatCurrency(item.selling_price)}
+                      {formatCurrency(item.salePrice)}
                     </td>
 
                     {/* Admin Profit */}
                     {isAdmin && (
                       <td className="px-4 py-3 text-right">
                         <span className="font-mono font-semibold text-blue-400">
-                          {formatCurrency(Math.max(0, (item.selling_price || 0) - (item.purchase_rate || 0)))}
+                          {formatCurrency(Math.max(0, (item.salePrice || 0) - (item.costTotal || 0)))}
                         </span>
                       </td>
                     )}
@@ -2784,29 +2915,33 @@ function SoldItemsTab({ isAdmin, showToast }) {
                     {/* Admin Actions */}
                     {isAdmin && (
                       <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => setRevertItem(item)}
-                            className="p-1 rounded text-shop-muted hover:text-green-400 hover:bg-white/5"
-                            title="Return / Revert back to Available Stock"
-                          >
-                            <RotateCcw size={14} />
-                          </button>
-                          <button
-                            onClick={() => openEditModal(item)}
-                            className="p-1 rounded text-shop-muted hover:text-primary-400 hover:bg-white/5"
-                            title="Edit Record"
-                          >
-                            <Edit2 size={14} />
-                          </button>
-                          <button
-                            onClick={() => setDeleteItem(item)}
-                            className="p-1 rounded text-shop-muted hover:text-red-400 hover:bg-white/5"
-                            title="Delete Sold Phone Permanently"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
+                        {item.rowType === 'imei' ? (
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => setRevertItem(item)}
+                              className="p-1 rounded text-shop-muted hover:text-green-400 hover:bg-white/5"
+                              title="Return / Revert back to Available Stock"
+                            >
+                              <RotateCcw size={14} />
+                            </button>
+                            <button
+                              onClick={() => openEditModal(item)}
+                              className="p-1 rounded text-shop-muted hover:text-primary-400 hover:bg-white/5"
+                              title="Edit Record"
+                            >
+                              <Edit2 size={14} />
+                            </button>
+                            <button
+                              onClick={() => setDeleteItem(item)}
+                              className="p-1 rounded text-shop-muted hover:text-red-400 hover:bg-white/5"
+                              title="Delete Sold Phone Permanently"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-shop-muted" title="Delete bill in Reports to revert item stock">Bill Item</span>
+                        )}
                       </td>
                     )}
                   </tr>

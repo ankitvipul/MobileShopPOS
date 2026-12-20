@@ -497,7 +497,7 @@ function ViewEditModal({ job: initialJob, onClose, onUpdate }) {
     try {
       // 1. Deduct stock from products inventory
       await window.electronAPI.db.run(
-        "UPDATE products SET stock_qty = stock_qty - 1 WHERE id = ?",
+        "UPDATE products SET stock_qty = MAX(0, COALESCE(stock_qty, 0) - 1), updated_at = datetime('now','localtime') WHERE id = ?",
         [part.id]
       );
 

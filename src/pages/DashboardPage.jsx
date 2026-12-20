@@ -6,7 +6,7 @@ import {
   ChevronRight, Smartphone, Plus, Lock, Eye, EyeOff,
   Banknote, QrCode, ArrowUpRight, CheckCircle2, ShieldAlert
 } from 'lucide-react';
-import { formatCurrency, formatDate } from '../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../utils/formatters';
 
 const statusColors = {
   received:      'bg-blue-500/20 text-blue-400 border-blue-500/30',
@@ -65,7 +65,7 @@ export default function DashboardPage() {
     if (!window.electronAPI?.db) return;
     setLoading(true);
     try {
-      const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+      const today = getLocalDateString(); // YYYY-MM-DD (local time)
 
       // 1. Today's Invoices & Payment Collections
       const salesRow = await window.electronAPI.db.get(`

@@ -1,3 +1,11 @@
+export function getLocalDateString(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function formatCurrency(amount, symbol = '₹') {
   const num = Number(amount) || 0;
   return `${symbol}${num.toLocaleString('en-IN', {
